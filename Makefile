@@ -101,6 +101,11 @@ test-complete: check-aws ## Run only complete example test
 	@cd test && go test -v -timeout 15m -run TestTerraformCompleteExample
 	@echo "$(GREEN)✓ Complete test passed$(RESET)"
 
+test-snapshot-restore: check-aws ## Run only snapshot-restore example test
+	@echo "$(CYAN)Running snapshot-restore test...$(RESET)"
+	@cd test && go test -v -timeout 15m -run TestTerraformSnapshotRestoreExample
+	@echo "$(GREEN)✓ Snapshot-restore test passed$(RESET)"
+
 test-enabled-false: check-aws ## Run only enabled=false test
 	@echo "$(CYAN)Running enabled=false test...$(RESET)"
 	@cd test && go test -v -timeout 15m -run TestEnabledFalse
@@ -238,6 +243,7 @@ verify-tests: ## Verify test structure and names
 	@echo "$(YELLOW)Expected tests:$(RESET)"
 	@echo "  - TestTerraformDefaultsExample"
 	@echo "  - TestTerraformCompleteExample" 
+	@echo "  - TestTerraformSnapshotRestoreExample"
 	@echo "  - TestEnabledFalse"
 
 ##@ Development

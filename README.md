@@ -90,7 +90,8 @@ module "db" {
 Grant each IAM user's role `rds-db:connect` on the ARN in `app_user_connect_arns` or
 `human_user_connect_arns`, then connect with a token from `aws rds generate-db-auth-token` over TLS.
 
-See [`examples/`](examples) for the defaults, complete, proxy and standalone password-rotator configurations.
+See [`examples/`](examples) for the defaults, complete, proxy, standalone password-rotator and snapshot-restore
+configurations.
 
 ## Environment defaults
 
@@ -187,6 +188,16 @@ snapshot's databases and master username, is encrypted with the module key, and 
 password from then on. Set `database_name` to the restored database setup should run in (default `postgres`).
 `engine_version` must have the same major version as the snapshot. Changing `snapshot_identifier` later is
 ignored; use `terraform apply -replace` to rebuild from a different snapshot.
+
+When the snapshot is created in the same configuration, its ARN is unknown at plan time and the module
+cannot tell whether a restore is requested. Pass it in a string template, which Terraform knows is never
+null, and the module reads the snapshot during apply:
+
+```hcl
+snapshot_identifier = "arn:${trimprefix(aws_db_cluster_snapshot.seed.db_cluster_snapshot_arn, "arn:")}"
+```
+
+See [`examples/snapshot-restore`](examples/snapshot-restore).
 
 ### Restoring snapshots from older major versions
 
