@@ -50,6 +50,17 @@ jobs:
                 --quiet
       continue-on-error: false
 
+    # Code scanning ignores SARIF suppressions, so findings skipped inline with a documented
+    # #checkov:skip reason would still open alerts. Keep only unsuppressed results; uploading an
+    # empty result set closes alerts for findings that are now suppressed.
+    - name: Drop suppressed Checkov findings
+      if: always() && matrix.terraform_version == 'latest' && hashFiles('checkov-report.sarif') != ''
+      run: |
+        jq '.runs |= map(.results |= map(select((.suppressions // []) | length == 0)))' \
+          checkov-report.sarif > checkov-report.filtered.sarif
+        mv checkov-report.filtered.sarif checkov-report.sarif
+        echo "Unsuppressed Checkov findings: $(jq '[.runs[].results[]] | length' checkov-report.sarif)"
+
     # always() so findings are published even when the scan fails; skip if the scan never ran
     - name: Upload Checkov SARIF results
       if: always() && matrix.terraform_version == 'latest' && hashFiles('checkov-report.sarif') != ''
