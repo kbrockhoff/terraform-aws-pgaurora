@@ -58,24 +58,29 @@ jobs:
         sarif_file: checkov-report.sarif
         category: checkov
 
-    # Uncomment in actual module; fails here on the template placeholders
-    # - name: Setup TFLint
-    #   uses: terraform-linters/setup-tflint@v6
-    #   with:
-    #     tflint_version: v0.64.0
+    - name: Setup TFLint
+      uses: terraform-linters/setup-tflint@v6
+      with:
+        tflint_version: v0.64.0
 
-    # - name: Show TFLint version
-    #   run: tflint --version
+    - name: Show TFLint version
+      run: tflint --version
 
-    # - name: Init TFLint
-    #   run: tflint --init
-    #   env:
-    #     # Avoid GitHub API rate limits when downloading the AWS ruleset plugin
-    #     GITHUB_TOKEN: ${{ github.token }}
+    - name: Init TFLint
+      run: tflint --init
+      env:
+        # Avoid GitHub API rate limits when downloading the AWS ruleset plugin
+        GITHUB_TOKEN: ${{ github.token }}
 
-    # # Matches `make lint`
-    # - name: Run TFLint
-    #   run: tflint --recursive -f compact
+    # Matches `make lint`
+    - name: Run TFLint
+      run: tflint --recursive -f compact
+
+    # Mock-provider tests in tests/ need no AWS credentials; matches `make test-unit`
+    - name: Terraform Test (mock providers)
+      run: |
+        terraform init -backend=false
+        terraform test
 
     # Root module validation skipped - requires provider configuration
     # Root module is designed to be used as a module with providers passed in

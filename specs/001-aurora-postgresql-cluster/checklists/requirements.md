@@ -48,3 +48,14 @@
 - Revision 2 (2026-12-26): the rotation function moved into a password rotator submodule (FR-019c). The
   root module calls it when password users exist, and it can also be used standalone. All items still pass.
 - Items marked incomplete require spec updates before `/iac.plan`.
+
+## Implementation verification (T055)
+
+- 2026-12-26, offline: `tests/setup_sql.tftest.hcl` asserts that the password-user seed is write-only
+  (`secret_string` and `secret_string_wo` are null in the plan) and that no setup statement contains
+  `PASSWORD`. `templates/run-setup.sh` writes no files; it passes statements through environment variables
+  and discards Data API output. Master credentials are generated and stored by RDS.
+- 2026-12-26, live: `terraform show -json` of a saved `examples/complete` plan (Production, one password
+  user, two IAM app users, two human users, audit logging) contains no non-empty password or `secret_string`
+  value and no password literal in any string. `secret_string_wo` and `master_password_wo` are null (write-only).
+  PASS.

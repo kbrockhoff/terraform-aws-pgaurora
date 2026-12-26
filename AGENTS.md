@@ -4,14 +4,31 @@ Provisions a productionized Amazon Aurora PostgreSQL cluster and associated reso
 
 ## Components
 
-### Component 1
-- Requirement
-- Requirement
+### Aurora PostgreSQL cluster (root module)
+- One `aws_rds_cluster.main` (cluster identifier = `name_prefix`) with instances keyed `"01".."NN"`; `01` is the writer, AZs assigned round-robin.
+- `environment_type` drives the defaults in `locals.tf` (`environment_defaults`); config objects override them. Backup retention is overridden only through `compliance_config`.
+- Serverless v2 for Baseline types (min 0 ACU, auto-pause), provisioned Graviton for Enhanced types, sized by `cluster_config.size_category`.
+- RDS manages the master password (`manage_master_user_password`), encrypted with the module KMS key. IAM database auth is always on.
+- Initial SQL setup (`setup.tf`, `templates/setup.sql.tftpl`, `templates/run-setup.sh`) runs through the RDS Data API from the Terraform host. Statements must be idempotent and contain no credentials; the master role name is rendered from `aws_rds_cluster.main.master_username`, never hard-coded.
+- Extensions come from the allowlist in `locals.tf`; preload libraries are managed in `parameter-groups.tf`. `rds.force_ssl = 1` cannot be overridden.
+- Snapshot restore via `cluster_config.snapshot_identifier`, with preconditions for engine and major version (15–17).
+- Alarms and RDS event subscriptions (`alarms.tf`) default on for Production and MissionCritical only.
 
-### Component 2
-- Requirement
-- Requirement
+### Password rotator (`modules/password-rotator`)
+- Deploys `SecretsManagerRDSPostgreSQLRotationMultiUser` from the Serverless Application Repository; no vendored rotation code.
+- Egress on 5432 only to the cluster security group; HTTPS to the Secrets Manager endpoint CIDRs.
+- Called by the root module when any app user has `auth = "password"`; usable standalone.
+- Password secrets are seeded with a write-only ephemeral value (`secret_string_wo`) and rotated immediately.
 
+### RDS Proxy (`modules/proxy`)
+- IAM authentication only (`default_auth_scheme = "IAM_AUTH"`, no `auth` blocks); password users connect directly to the cluster.
+- TLS required; optional `READ_ONLY` endpoint; its role allows only `rds-db:connect` on the listed users.
+
+### Deployer (`modules/deployer`)
+- Three least-privilege managed policies (`main`, `database`, `network`) for the CI/CD role from `terraform-aws-cicdrole`.
+
+### Cost estimation (`modules/cost-estimation`)
+- Monthly on-demand estimate from live `aws_pricing_product` lookups through the `aws.pricing` (us-east-1) provider.
 
 ## Terraform Module Guide
 
@@ -78,6 +95,9 @@ module "monolith" { create_vpc = true; create_db = true; create_lb = true; ... }
 * Attach them to the role from `terraform-aws-cicdrole` via `iam_role_name = module.<cicdrole>.role_name`; leave it empty to only create policies.
 * The role, OIDC trust and Terraform state backend access belong to cicdrole — never add them to the deployer.
 * Keep the deployer in sync whenever resources are added or changed in this module.
+* The deployer covers the root module and the `password-rotator` and `proxy` submodules, split into `main` (KMS, logs, alarms, SNS, secrets), `database` (RDS, Data API, proxy) and `network` (EC2, IAM roles, rotator stack) policies.
+* The rotator stack is deployed by CloudFormation with the pipeline's own credentials, so the deployer also grants `serverlessrepo:*CloudFormation*`/`GetApplication` on the application ARN, `cloudformation:*` stack and change-set actions on `serverlessrepo-<name_prefix>-pwrotator`, Lambda actions on `<name_prefix>-pwrotator`, IAM role actions on `serverlessrepo-<name_prefix>-pwrotator-*`, and `s3:GetObject` on `awsserverlessrepo-changesets*`.
+* IAM roles and `iam:PassRole` use exact names; never scope them to `role/<name_prefix>-*`.
 * Inputs: `enabled`, `name_prefix`, `iam_role_name`, `tags`, `partition`, `region`, `account_id`. Outputs: `policy_arns`, `policy_names` (maps keyed by policy purpose).
 
 ### Avoid

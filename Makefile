@@ -1,7 +1,7 @@
 # Terraform Brockhoff Module Makefile
 # Optimized for AI agents to reduce LLM calls and token usage
 
-.PHONY: help validate test clean format docs all status pre-commit lint check plan-examples destroy-examples
+.PHONY: help validate test clean format docs all status pre-commit lint check plan-examples destroy-examples test-unit test-proxy test-password-rotator
 
 # Default target
 .DEFAULT_GOAL := help
@@ -34,6 +34,7 @@ validate: ## Run complete validation pipeline before commit with push (format, v
 	@$(MAKE) format
 	@$(MAKE) check
 	@$(MAKE) lint
+	@$(MAKE) test-unit
 	@$(MAKE) test
 	@$(MAKE) docs
 	@echo "$(GREEN)✓ All validations passed$(RESET)"
@@ -70,6 +71,20 @@ lint: ## Run TFLint on all Terraform files
 	fi
 
 ##@ Testing
+test-unit: ## Run mock-provider terraform tests in tests/ (no AWS credentials needed)
+	@echo "$(CYAN)Running terraform test...$(RESET)"
+	@terraform init -backend=false -input=false > /dev/null
+	@terraform test
+	@echo "$(GREEN)✓ Unit tests passed$(RESET)"
+
+test-proxy: check-aws ## Run only proxy example test
+	@echo "$(CYAN)Running proxy test...$(RESET)"
+	@cd test && go test -v -timeout 15m -run TestTerraformProxyExample
+
+test-password-rotator: check-aws ## Run only password-rotator example test
+	@echo "$(CYAN)Running password-rotator test...$(RESET)"
+	@cd test && go test -v -timeout 15m -run TestTerraformPasswordRotatorExample
+
 test: check-aws ## Run all tests
 	@echo "$(CYAN)Running tests...$(RESET)"
 	@cd test && go mod tidy

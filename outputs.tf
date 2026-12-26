@@ -1,6 +1,94 @@
 # ----
-# Primary resources IDs and names
+# Cluster
 # ----
+
+output "cluster_id" {
+  description = "Identifier of the Aurora PostgreSQL cluster"
+  value       = var.enabled ? aws_rds_cluster.main[0].id : ""
+}
+
+output "cluster_arn" {
+  description = "ARN of the Aurora PostgreSQL cluster"
+  value       = var.enabled ? aws_rds_cluster.main[0].arn : ""
+}
+
+output "cluster_resource_id" {
+  description = "Region-unique, immutable resource ID of the cluster, used in rds-db:connect IAM policies"
+  value       = var.enabled ? aws_rds_cluster.main[0].cluster_resource_id : ""
+}
+
+output "writer_endpoint" {
+  description = "Cluster (writer) endpoint"
+  value       = var.enabled ? aws_rds_cluster.main[0].endpoint : ""
+}
+
+output "reader_endpoint" {
+  description = "Load-balanced reader endpoint. Resolves to the writer when there are no readers."
+  value       = var.enabled ? aws_rds_cluster.main[0].reader_endpoint : ""
+}
+
+output "port" {
+  description = "Port the cluster listens on"
+  value       = var.enabled ? local.db_port : null
+}
+
+output "database_name" {
+  description = "Database the initial SQL setup ran in"
+  value       = var.enabled ? local.setup_database : ""
+}
+
+output "engine_version_actual" {
+  description = "Running engine version of the cluster"
+  value       = var.enabled ? aws_rds_cluster.main[0].engine_version_actual : ""
+}
+
+output "instance_ids" {
+  description = "Map of instance key (01, 02, ...) to DB instance identifier. 01 is created as the writer."
+  value       = { for k, v in aws_rds_cluster_instance.main : k => v.identifier }
+}
+
+# ----
+# Network
+# ----
+
+output "security_group_id" {
+  description = "Security group attached to the cluster. Add ingress rules to it for additional consumers."
+  value       = var.enabled ? aws_security_group.cluster[0].id : ""
+}
+
+output "subnet_ids" {
+  description = "Database subnet IDs the cluster is placed in"
+  value       = local.subnet_ids
+}
+
+output "vpc_id" {
+  description = "ID of the VPC containing the cluster"
+  value       = local.vpc_id
+}
+
+# ----
+# Credentials and users
+# ----
+
+output "master_secret_arn" {
+  description = "ARN of the RDS-managed Secrets Manager secret holding the master credentials"
+  value       = var.enabled ? aws_rds_cluster.main[0].master_user_secret[0].secret_arn : ""
+}
+
+output "app_user_connect_arns" {
+  description = "Map of IAM-auth app user name to the rds-db:connect resource ARN to grant to its IAM role"
+  value       = local.app_user_connect_arns
+}
+
+output "human_user_connect_arns" {
+  description = "Map of human user name to the rds-db:connect resource ARN to grant to their IAM identity"
+  value       = local.human_user_connect_arns
+}
+
+output "password_user_secret_arns" {
+  description = "Map of password app user name to the ARN of its rotated Secrets Manager secret"
+  value       = { for k, v in aws_secretsmanager_secret.password_user : k => v.arn }
+}
 
 # ----
 # Encryption
@@ -25,14 +113,14 @@ output "kms_alias_name" {
 # Monitoring
 # ----
 
-output "alarm_sns_topic_arn" {
-  description = "ARN of the SNS topic used for alarm notifications"
+output "alarm_topic_arn" {
+  description = "ARN of the SNS topic receiving alarms and availability notifications. Empty when alarms are off."
   value       = local.alarm_sns_topic_arn
 }
 
-output "alarm_sns_topic_name" {
-  description = "Name of the SNS topic used for alarm notifications"
-  value       = var.enabled && local.effective_config.alarms_enabled && var.alarms_config.create_sns_topic ? aws_sns_topic.alarms[0].name : ""
+output "alarm_topic_name" {
+  description = "Name of the SNS topic created by the module. Empty when a topic was supplied or alarms are off."
+  value       = local.create_sns_topic ? aws_sns_topic.alarms[0].name : ""
 }
 
 # ----

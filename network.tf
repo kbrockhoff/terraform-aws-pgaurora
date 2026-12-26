@@ -1,0 +1,70 @@
+# ----
+# Subnet group and cluster security group (FR-014, FR-015)
+# ----
+
+resource "aws_db_subnet_group" "main" {
+  count = var.enabled ? 1 : 0
+
+  name        = local.name_prefix
+  description = "Database subnets for the ${local.cluster_identifier} Aurora PostgreSQL cluster"
+  subnet_ids  = local.subnet_ids
+
+  tags = merge(local.common_tags, {
+    Name = local.name_prefix
+  })
+
+  lifecycle {
+    precondition {
+      condition     = length(local.availability_zones) >= 2
+      error_message = "The database subnets must span at least 2 Availability Zones."
+    }
+    precondition {
+      condition     = local.effective_reader_count < 2 || length(local.availability_zones) >= 3
+      error_message = "Two or more readers (MissionCritical) need database subnets in at least 3 Availability Zones so every instance is in a distinct zone."
+    }
+  }
+}
+
+# No inline rules and no egress: Aurora needs no outbound path, and ingress is only what consumers list
+resource "aws_security_group" "cluster" {
+  count = var.enabled ? 1 : 0
+
+  name        = "${local.name_prefix}-db"
+  description = "Aurora PostgreSQL cluster ${local.cluster_identifier}"
+  vpc_id      = local.vpc_id
+
+  tags = merge(local.common_tags, {
+    Name = "${local.name_prefix}-db"
+  })
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# count, not for_each: security group IDs are often unknown until apply
+resource "aws_vpc_security_group_ingress_rule" "from_security_groups" {
+  count = var.enabled ? length(var.network_config.allowed_security_group_ids) : 0
+
+  security_group_id            = aws_security_group.cluster[0].id
+  description                  = "PostgreSQL from an allowed security group"
+  ip_protocol                  = "tcp"
+  from_port                    = local.db_port
+  to_port                      = local.db_port
+  referenced_security_group_id = var.network_config.allowed_security_group_ids[count.index]
+
+  tags = local.common_tags
+}
+
+resource "aws_vpc_security_group_ingress_rule" "from_cidr_blocks" {
+  count = var.enabled ? length(var.network_config.allowed_cidr_blocks) : 0
+
+  security_group_id = aws_security_group.cluster[0].id
+  description       = "PostgreSQL from an allowed CIDR block"
+  ip_protocol       = "tcp"
+  from_port         = local.db_port
+  to_port           = local.db_port
+  cidr_ipv4         = var.network_config.allowed_cidr_blocks[count.index]
+
+  tags = local.common_tags
+}

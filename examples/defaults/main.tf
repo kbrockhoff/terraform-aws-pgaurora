@@ -1,7 +1,5 @@
 # Main AWS provider - uses the current region
-provider "aws" {
-  # This is the default provider used for VPC resources
-}
+provider "aws" {}
 
 # Pricing provider - always uses us-east-1 where the AWS Pricing API is available
 provider "aws" {
@@ -9,6 +7,7 @@ provider "aws" {
   region = "us-east-1"
 }
 
+# Development cluster with every default: serverless, scales to zero, no readers, no users
 module "main" {
   source = "../../"
 
@@ -17,7 +16,8 @@ module "main" {
     aws.pricing = aws.pricing
   }
 
-  name_prefix = var.name_prefix
+  name_prefix      = var.name_prefix
+  environment_type = "Development"
   tags = {
     Example = "defaults"
   }

@@ -1,0 +1,106 @@
+# Password rotator submodule
+
+Deploys the AWS-published Secrets Manager rotation function for PostgreSQL with the alternating-users
+strategy (`SecretsManagerRDSPostgreSQLRotationMultiUser`) from the AWS Serverless Application Repository,
+into the cluster's VPC. No rotation code is vendored in this repository.
+
+The root module calls this submodule automatically when `users_config.app_users` contains an
+`auth = "password"` user. Use it directly only for secrets you manage yourself; see
+[`examples/password-rotator`](../../examples/password-rotator).
+
+## How rotation works
+
+Each secret holds `engine`, `host`, `port`, `dbname`, `username`, `password` and `masterarn`. On rotation, the
+function signs in with the master secret (`masterarn`) and sets a new password on the alternate user
+(`<user>` ↔ `<user>_clone`), then switches the secret to it. Both roles must exist, with `<user>_clone` a
+member of `<user>`; the root module's setup SQL creates them.
+
+## Network
+
+- The function's security group allows egress on the database port **only** to `cluster_security_group_id`,
+  and HTTPS to `secretsmanager_egress_cidr_blocks`.
+- The function must reach the Secrets Manager API: through a Secrets Manager interface endpoint in the VPC
+  (the default, which allows HTTPS to `vpc_cidr_block`) or through NAT (`["0.0.0.0/0"]`).
+- Admit the function on the cluster security group with an ingress rule from `security_group_id` (the root
+  module does this for its own password users).
+
+## Application version
+
+`application_version` pins the application's semantic version. The default is `1.1.770` (published
+2026-12-23). AWS publishes new versions about weekly; set `null` to always take the latest, or pick a version from
+`aws serverlessrepo list-application-versions --application-id <application ARN>`.
+
+The application creates the function's IAM role itself (with `AmazonRDSReadOnlyAccess`, VPC access and
+the Secrets Manager rotation policy). The Serverless Application Repository publishes the application in the commercial partition only; the module
+fails a precondition in GovCloud and China.
+
+## Usage
+
+```hcl
+module "password_rotator" {
+  source = "kbrockhoff/pgaurora/aws//modules/password-rotator"
+
+  name_prefix               = "orders-prd"
+  subnet_ids                = module.db.subnet_ids
+  vpc_id                    = module.db.vpc_id
+  vpc_cidr_block            = data.aws_vpc.this.cidr_block
+  cluster_security_group_id = module.db.security_group_id
+  master_secret_arn         = module.db.master_secret_arn
+  kms_key_arn               = module.db.kms_key_arn
+}
+```
+
+<!-- BEGIN_TF_DOCS -->
+## Requirements
+
+| Name | Version |
+| ---- | ------- |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.11 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.50, < 7.0 |
+
+## Providers
+
+| Name | Version |
+| ---- | ------- |
+| <a name="provider_aws"></a> [aws](#provider\_aws) | 6.75.0 |
+
+## Modules
+
+No modules.
+
+## Resources
+
+| Name | Type |
+| ---- | ---- |
+| [aws_cloudwatch_log_group.rotator](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_log_group) | resource |
+| [aws_security_group.rotator](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/security_group) | resource |
+| [aws_serverlessapplicationrepository_cloudformation_stack.rotator](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/serverlessapplicationrepository_cloudformation_stack) | resource |
+| [aws_vpc_security_group_egress_rule.database](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_egress_rule) | resource |
+| [aws_vpc_security_group_egress_rule.secretsmanager](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_egress_rule) | resource |
+
+## Inputs
+
+| Name | Description | Type | Default | Required |
+| ---- | ----------- | ---- | ------- | :------: |
+| <a name="input_cluster_security_group_id"></a> [cluster\_security\_group\_id](#input\_cluster\_security\_group\_id) | Security group of the Aurora cluster. The function may reach only this group on the database port. | `string` | n/a | yes |
+| <a name="input_kms_key_arn"></a> [kms\_key\_arn](#input\_kms\_key\_arn) | ARN of the KMS key that encrypts the master secret, the rotated secrets and the function's log group | `string` | n/a | yes |
+| <a name="input_master_secret_arn"></a> [master\_secret\_arn](#input\_master\_secret\_arn) | ARN of the cluster's master user secret, used by the alternating-users strategy to manage users | `string` | n/a | yes |
+| <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | Organization unique prefix to use for resource names. Usually the parent cluster's name\_prefix. | `string` | n/a | yes |
+| <a name="input_subnet_ids"></a> [subnet\_ids](#input\_subnet\_ids) | Private subnet IDs the rotation function runs in, normally the cluster's database subnets | `list(string)` | n/a | yes |
+| <a name="input_vpc_cidr_block"></a> [vpc\_cidr\_block](#input\_vpc\_cidr\_block) | CIDR block of the VPC, used as the default Secrets Manager egress destination | `string` | n/a | yes |
+| <a name="input_vpc_id"></a> [vpc\_id](#input\_vpc\_id) | ID of the VPC containing the subnets | `string` | n/a | yes |
+| <a name="input_application_version"></a> [application\_version](#input\_application\_version) | Semantic version of the SecretsManagerRDSPostgreSQLRotationMultiUser application to deploy. Null deploys the latest published version. | `string` | `"1.1.770"` | no |
+| <a name="input_db_port"></a> [db\_port](#input\_db\_port) | Port the cluster listens on | `number` | `5432` | no |
+| <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources | `bool` | `true` | no |
+| <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | Retention of the rotation function's log group | `number` | `30` | no |
+| <a name="input_secretsmanager_egress_cidr_blocks"></a> [secretsmanager\_egress\_cidr\_blocks](#input\_secretsmanager\_egress\_cidr\_blocks) | Where the function reaches the Secrets Manager API on port 443. Null uses the VPC CIDR, for a Secrets Manager interface endpoint; set ["0.0.0.0/0"] when routing through NAT. | `list(string)` | `null` | no |
+| <a name="input_tags"></a> [tags](#input\_tags) | Tags to apply to all resources | `map(string)` | `{}` | no |
+
+## Outputs
+
+| Name | Description |
+| ---- | ----------- |
+| <a name="output_function_name"></a> [function\_name](#output\_function\_name) | Name of the password rotation function |
+| <a name="output_rotation_lambda_arn"></a> [rotation\_lambda\_arn](#output\_rotation\_lambda\_arn) | ARN of the password rotation function, for aws\_secretsmanager\_secret\_rotation |
+| <a name="output_security_group_id"></a> [security\_group\_id](#output\_security\_group\_id) | Security group of the rotation function. Admit it on the database port in the cluster security group. |
+<!-- END_TF_DOCS -->

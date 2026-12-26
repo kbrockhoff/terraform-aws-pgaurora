@@ -388,7 +388,8 @@ A public, versioned module that:
 #### Scalability
 
 - Capacity ranges per size category start from the source module's values: 0.5–2, 2–8, 4–16 and 8–32
-  capacity units. The 8G category's minimum drops to 0 where scale to zero is supported.
+  capacity units. For the Baseline types, the minimum is 0 for every size category, so the cluster scales
+  to zero (FR-003). The source-derived minimums apply when an Enhanced type uses the on-demand override.
 - Up to 15 readers can be configured explicitly beyond the environment defaults.
 - The proxy pools connections so that at least 1,000 concurrent client connections can be served by a
   cluster whose own connection limit is lower.

@@ -1,22 +1,21 @@
 # ----
-# Least privilege permissions to provision and deprovision the parent module's resources.
+# Least privilege permissions to provision and deprovision the parent module's resources:
+# the Aurora cluster, the password-rotator stack and the proxy submodule.
 # Terraform state backend access is granted by terraform-aws-cicdrole, not here.
 # ----
+
+# ---- main: identity, pricing, KMS, logs, alarms, notifications, secrets ----
 
 data "aws_iam_policy_document" "main" {
   count = var.enabled ? 1 : 0
 
-  # Caller identity lookups used by the parent module's data sources
   statement {
-    sid    = "CallerIdentity"
-    effect = "Allow"
-    actions = [
-      "sts:GetCallerIdentity",
-    ]
+    sid       = "CallerIdentity"
+    effect    = "Allow"
+    actions   = ["sts:GetCallerIdentity"]
     resources = ["*"]
   }
 
-  # Pricing API access (required for cost estimation)
   statement {
     sid    = "PricingRead"
     effect = "Allow"
@@ -28,16 +27,27 @@ data "aws_iam_policy_document" "main" {
     resources = ["*"]
   }
 
-  # KMS actions which do not support resource-level permissions
   statement {
-    sid    = "KmsGlobal"
+    sid    = "ReadGlobal"
     effect = "Allow"
     actions = [
-      "kms:CreateKey",
       "kms:ListAliases",
-      "kms:ListKeys",
+      "logs:DescribeLogGroups",
+      "secretsmanager:GetRandomPassword",
     ]
     resources = ["*"]
+  }
+
+  statement {
+    sid       = "KmsCreate"
+    effect    = "Allow"
+    actions   = ["kms:CreateKey", "kms:TagResource"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Name"
+      values   = ["${var.name_prefix}-cmk"]
+    }
   }
 
   statement {
@@ -45,40 +55,76 @@ data "aws_iam_policy_document" "main" {
     effect = "Allow"
     actions = [
       "kms:CancelKeyDeletion",
-      "kms:CreateGrant",
       "kms:DescribeKey",
-      "kms:DisableKey",
       "kms:DisableKeyRotation",
-      "kms:EnableKey",
       "kms:EnableKeyRotation",
       "kms:GetKeyPolicy",
       "kms:GetKeyRotationStatus",
-      "kms:ListGrants",
       "kms:ListResourceTags",
       "kms:PutKeyPolicy",
-      "kms:RetireGrant",
-      "kms:RevokeGrant",
       "kms:ScheduleKeyDeletion",
       "kms:TagResource",
       "kms:UntagResource",
+      "kms:UpdateKeyDescription",
     ]
-    resources = [
-      "arn:${var.partition}:kms:${var.region}:${var.account_id}:key/*",
-    ]
+    resources = ["${local.kms_arn}:key/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Name"
+      values   = ["${var.name_prefix}-cmk"]
+    }
   }
 
-  # Alias management requires permission on both the alias and the target key
   statement {
-    sid    = "KmsAliasManagement"
+    sid       = "KmsAliasManagement"
+    effect    = "Allow"
+    actions   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
+    resources = ["${local.kms_arn}:alias/${var.name_prefix}-cmk", "${local.kms_arn}:key/*"]
+  }
+
+  # RDS and Secrets Manager use the caller's grants to encrypt the cluster, the managed master
+  # secret and password-user secrets, and the Data API decrypts the master secret
+  statement {
+    sid    = "KmsUseThroughServices"
     effect = "Allow"
     actions = [
-      "kms:CreateAlias",
-      "kms:DeleteAlias",
-      "kms:UpdateAlias",
+      "kms:CreateGrant",
+      "kms:Decrypt",
+      "kms:DescribeKey",
+      "kms:GenerateDataKey",
+      "kms:GenerateDataKeyWithoutPlaintext",
+    ]
+    resources = ["${local.kms_arn}:key/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values = [
+        "rds.${var.region}.amazonaws.com",
+        "secretsmanager.${var.region}.amazonaws.com",
+      ]
+    }
+  }
+
+  statement {
+    sid    = "LogGroupManagement"
+    effect = "Allow"
+    actions = [
+      "logs:AssociateKmsKey",
+      "logs:CreateLogGroup",
+      "logs:DeleteLogGroup",
+      "logs:DeleteRetentionPolicy",
+      "logs:DisassociateKmsKey",
+      "logs:ListTagsForResource",
+      "logs:PutRetentionPolicy",
+      "logs:TagResource",
+      "logs:UntagResource",
     ]
     resources = [
-      "arn:${var.partition}:kms:${var.region}:${var.account_id}:alias/${var.name_prefix}-*",
-      "arn:${var.partition}:kms:${var.region}:${var.account_id}:key/*",
+      "${local.logs_arn}:/aws/rds/cluster/${local.cluster_identifier}/*",
+      "${local.logs_arn}:/aws/rds/proxy/${var.name_prefix}-proxy",
+      "${local.logs_arn}:/aws/rds/proxy/${var.name_prefix}-proxy:*",
+      "${local.logs_arn}:/aws/lambda/${local.rotator_name}",
+      "${local.logs_arn}:/aws/lambda/${local.rotator_name}:*",
     ]
   }
 
@@ -93,9 +139,7 @@ data "aws_iam_policy_document" "main" {
       "cloudwatch:TagResource",
       "cloudwatch:UntagResource",
     ]
-    resources = [
-      "arn:${var.partition}:cloudwatch:${var.region}:${var.account_id}:alarm:${var.name_prefix}-*",
-    ]
+    resources = ["arn:${var.partition}:cloudwatch:${var.region}:${var.account_id}:alarm:${var.name_prefix}-*"]
   }
 
   statement {
@@ -110,9 +154,454 @@ data "aws_iam_policy_document" "main" {
       "sns:TagResource",
       "sns:UntagResource",
     ]
-    resources = [
-      "arn:${var.partition}:sns:${var.region}:${var.account_id}:${var.name_prefix}-*",
+    resources = ["arn:${var.partition}:sns:${var.region}:${var.account_id}:${var.name_prefix}-alarms"]
+  }
+
+  # Password-user secrets the module creates, and the RDS-managed master secret (rds!cluster-<id>),
+  # which RDS creates with the caller's permissions and the Data API setup reads
+  statement {
+    sid    = "SecretManagement"
+    effect = "Allow"
+    actions = [
+      "secretsmanager:CancelRotateSecret",
+      "secretsmanager:CreateSecret",
+      "secretsmanager:DeleteSecret",
+      "secretsmanager:DescribeSecret",
+      "secretsmanager:GetResourcePolicy",
+      "secretsmanager:GetSecretValue",
+      "secretsmanager:ListSecretVersionIds",
+      "secretsmanager:PutSecretValue",
+      "secretsmanager:RotateSecret",
+      "secretsmanager:TagResource",
+      "secretsmanager:UntagResource",
+      "secretsmanager:UpdateSecret",
     ]
+    resources = [
+      "${local.secret_arn}:${var.name_prefix}/users/*",
+      "${local.secret_arn}:rds!cluster-*",
+    ]
+  }
+
+  # RotateSecret invokes the rotation function with the caller's permissions
+  statement {
+    sid       = "RotatorInvoke"
+    effect    = "Allow"
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:${var.partition}:lambda:${var.region}:${var.account_id}:function:${local.rotator_name}"]
+  }
+}
+
+# ---- database: cluster, instances, parameter groups, events, Data API, proxy ----
+
+data "aws_iam_policy_document" "database" {
+  #checkov:skip=CKV_AWS_356:rds:CreateDBProxy accepts only "*" (gated on the Name request tag); the Describe actions have no resource-level support
+  count = var.enabled ? 1 : 0
+
+  statement {
+    sid    = "RdsDescribe"
+    effect = "Allow"
+    actions = [
+      "rds:DescribeDBEngineVersions",
+      "rds:DescribeEvents",
+      "rds:DescribeGlobalClusters",
+      "rds:DescribeOrderableDBInstanceOptions",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid    = "RdsCluster"
+    effect = "Allow"
+    actions = [
+      "rds:AddTagsToResource",
+      "rds:CreateDBCluster",
+      "rds:CreateDBClusterSnapshot",
+      "rds:DeleteDBCluster",
+      "rds:DescribeDBClusters",
+      "rds:DisableHttpEndpoint",
+      "rds:EnableHttpEndpoint",
+      "rds:ListTagsForResource",
+      "rds:ModifyDBCluster",
+      "rds:RemoveTagsFromResource",
+      "rds:RestoreDBClusterFromSnapshot",
+    ]
+    resources = [
+      "${local.rds_arn}:cluster:${local.cluster_identifier}",
+      "${local.rds_arn}:cluster-pg:${var.name_prefix}-*",
+      "${local.rds_arn}:subgrp:${var.name_prefix}",
+      "${local.rds_arn}:cluster-snapshot:${local.cluster_identifier}-final-*",
+    ]
+  }
+
+  # Source snapshots for restore may have any name, including snapshots shared from other accounts
+  statement {
+    sid       = "RdsSnapshotRead"
+    effect    = "Allow"
+    actions   = ["rds:DescribeDBClusterSnapshots", "rds:RestoreDBClusterFromSnapshot"]
+    resources = ["arn:${var.partition}:rds:${var.region}:*:cluster-snapshot:*"]
+  }
+
+  statement {
+    sid    = "RdsInstances"
+    effect = "Allow"
+    actions = [
+      "rds:AddTagsToResource",
+      "rds:CreateDBInstance",
+      "rds:DeleteDBInstance",
+      "rds:DescribeDBInstances",
+      "rds:ListTagsForResource",
+      "rds:ModifyDBInstance",
+      "rds:RebootDBInstance",
+      "rds:RemoveTagsFromResource",
+    ]
+    resources = [
+      "${local.rds_arn}:db:${var.name_prefix}-*",
+      "${local.rds_arn}:cluster:${local.cluster_identifier}",
+      "${local.rds_arn}:pg:${var.name_prefix}-*",
+      "${local.rds_arn}:subgrp:${var.name_prefix}",
+    ]
+  }
+
+  statement {
+    sid    = "RdsParameterAndSubnetGroups"
+    effect = "Allow"
+    actions = [
+      "rds:AddTagsToResource",
+      "rds:CreateDBClusterParameterGroup",
+      "rds:CreateDBParameterGroup",
+      "rds:CreateDBSubnetGroup",
+      "rds:DeleteDBClusterParameterGroup",
+      "rds:DeleteDBParameterGroup",
+      "rds:DeleteDBSubnetGroup",
+      "rds:DescribeDBClusterParameterGroups",
+      "rds:DescribeDBClusterParameters",
+      "rds:DescribeDBParameterGroups",
+      "rds:DescribeDBParameters",
+      "rds:DescribeDBSubnetGroups",
+      "rds:ListTagsForResource",
+      "rds:ModifyDBClusterParameterGroup",
+      "rds:ModifyDBParameterGroup",
+      "rds:ModifyDBSubnetGroup",
+      "rds:RemoveTagsFromResource",
+      "rds:ResetDBClusterParameterGroup",
+      "rds:ResetDBParameterGroup",
+    ]
+    resources = [
+      "${local.rds_arn}:cluster-pg:${var.name_prefix}-*",
+      "${local.rds_arn}:pg:${var.name_prefix}-*",
+      "${local.rds_arn}:subgrp:${var.name_prefix}",
+    ]
+  }
+
+  statement {
+    sid    = "RdsEventSubscriptions"
+    effect = "Allow"
+    actions = [
+      "rds:AddSourceIdentifierToSubscription",
+      "rds:AddTagsToResource",
+      "rds:CreateEventSubscription",
+      "rds:DeleteEventSubscription",
+      "rds:DescribeEventSubscriptions",
+      "rds:ListTagsForResource",
+      "rds:ModifyEventSubscription",
+      "rds:RemoveSourceIdentifierFromSubscription",
+      "rds:RemoveTagsFromResource",
+    ]
+    resources = ["${local.rds_arn}:es:${var.name_prefix}-*"]
+  }
+
+  # Initial SQL setup runs through the Data API against this cluster only
+  statement {
+    sid       = "DataApi"
+    effect    = "Allow"
+    actions   = ["rds-data:BatchExecuteStatement", "rds-data:ExecuteStatement"]
+    resources = ["${local.rds_arn}:cluster:${local.cluster_identifier}"]
+  }
+
+  # Proxy ARNs carry AWS-generated IDs (prx-..., prx-tg-..., prx-endpoint-...), so they are scoped to
+  # the account and region; CreateDBProxy only accepts "*" and is gated on the Name tag
+  statement {
+    sid       = "RdsProxyCreate"
+    effect    = "Allow"
+    actions   = ["rds:CreateDBProxy"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Name"
+      values   = ["${var.name_prefix}-proxy"]
+    }
+  }
+
+  statement {
+    sid    = "RdsProxy"
+    effect = "Allow"
+    actions = [
+      "rds:AddTagsToResource",
+      "rds:CreateDBProxyEndpoint",
+      "rds:DeleteDBProxy",
+      "rds:DeleteDBProxyEndpoint",
+      "rds:DeregisterDBProxyTargets",
+      "rds:DescribeDBProxies",
+      "rds:DescribeDBProxyEndpoints",
+      "rds:DescribeDBProxyTargetGroups",
+      "rds:DescribeDBProxyTargets",
+      "rds:ListTagsForResource",
+      "rds:ModifyDBProxy",
+      "rds:ModifyDBProxyEndpoint",
+      "rds:ModifyDBProxyTargetGroup",
+      "rds:RegisterDBProxyTargets",
+      "rds:RemoveTagsFromResource",
+    ]
+    resources = [
+      "${local.rds_arn}:db-proxy:*",
+      "${local.rds_arn}:db-proxy-endpoint:*",
+      "${local.rds_arn}:target-group:*",
+      "${local.rds_arn}:cluster:${local.cluster_identifier}",
+      "${local.rds_arn}:db:${var.name_prefix}-*",
+    ]
+  }
+}
+
+# ---- network: security groups, IAM roles, password-rotator stack ----
+
+data "aws_iam_policy_document" "network" {
+  #checkov:skip=CKV_AWS_356:ec2:Describe* and cloudformation:ListStacks have no resource-level support
+  count = var.enabled ? 1 : 0
+
+  statement {
+    sid    = "NetworkDescribe"
+    effect = "Allow"
+    actions = [
+      "cloudformation:ListStacks",
+      "ec2:DescribeNetworkInterfaces",
+      "ec2:DescribeRouteTables",
+      "ec2:DescribeSecurityGroupRules",
+      "ec2:DescribeSecurityGroups",
+      "ec2:DescribeSubnets",
+      "ec2:DescribeTags",
+      "ec2:DescribeVpcAttribute",
+      "ec2:DescribeVpcs",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "Ec2CreateSecurityGroupInVpc"
+    effect    = "Allow"
+    actions   = ["ec2:CreateSecurityGroup"]
+    resources = ["${local.ec2_arn}:vpc/*"]
+  }
+
+  statement {
+    sid       = "Ec2CreateSecurityGroup"
+    effect    = "Allow"
+    actions   = ["ec2:CreateSecurityGroup"]
+    resources = ["${local.ec2_arn}:security-group/*"]
+    condition {
+      test     = "StringLike"
+      variable = "aws:RequestTag/Name"
+      values   = ["${var.name_prefix}-*"]
+    }
+  }
+
+  statement {
+    sid    = "Ec2ManageSecurityGroup"
+    effect = "Allow"
+    actions = [
+      "ec2:AuthorizeSecurityGroupEgress",
+      "ec2:AuthorizeSecurityGroupIngress",
+      "ec2:CreateTags",
+      "ec2:DeleteSecurityGroup",
+      "ec2:DeleteTags",
+      "ec2:ModifySecurityGroupRules",
+      "ec2:RevokeSecurityGroupEgress",
+      "ec2:RevokeSecurityGroupIngress",
+    ]
+    resources = ["${local.ec2_arn}:security-group/*"]
+    condition {
+      test     = "StringLike"
+      variable = "aws:ResourceTag/Name"
+      values   = ["${var.name_prefix}-*"]
+    }
+  }
+
+  # Rule ARNs are generated, and the rules carry no Name tag
+  statement {
+    sid    = "Ec2SecurityGroupRules"
+    effect = "Allow"
+    actions = [
+      "ec2:AuthorizeSecurityGroupEgress",
+      "ec2:AuthorizeSecurityGroupIngress",
+      "ec2:CreateTags",
+      "ec2:DeleteTags",
+      "ec2:ModifySecurityGroupRules",
+      "ec2:RevokeSecurityGroupEgress",
+      "ec2:RevokeSecurityGroupIngress",
+    ]
+    resources = ["${local.ec2_arn}:security-group-rule/*"]
+  }
+
+  statement {
+    sid       = "Ec2TagOnCreate"
+    effect    = "Allow"
+    actions   = ["ec2:CreateTags"]
+    resources = ["${local.ec2_arn}:security-group/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:CreateAction"
+      values   = ["AuthorizeSecurityGroupEgress", "AuthorizeSecurityGroupIngress", "CreateSecurityGroup"]
+    }
+  }
+
+  # Lambda ENIs left behind by the rotation function block security group deletion
+  statement {
+    sid       = "Ec2RotatorEniCleanup"
+    effect    = "Allow"
+    actions   = ["ec2:DeleteNetworkInterface"]
+    resources = ["${local.ec2_arn}:network-interface/*"]
+  }
+
+  # Exact role names; never a name_prefix wildcard, which would match the cicdrole role itself.
+  # The rotator stack's role name is generated by CloudFormation from the stack name.
+  statement {
+    sid    = "IamRoles"
+    effect = "Allow"
+    actions = [
+      "iam:CreateRole",
+      "iam:DeleteRole",
+      "iam:DeleteRolePolicy",
+      "iam:GetRole",
+      "iam:GetRolePolicy",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListInstanceProfilesForRole",
+      "iam:ListRolePolicies",
+      "iam:ListRoleTags",
+      "iam:PutRolePolicy",
+      "iam:TagRole",
+      "iam:UntagRole",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:UpdateRoleDescription",
+    ]
+    resources = [
+      "${local.iam_arn}:role/${local.monitoring_role_name}",
+      "${local.iam_arn}:role/${local.proxy_role_name}",
+      "${local.iam_arn}:role/${local.rotator_role_pattern}",
+    ]
+  }
+
+  statement {
+    sid     = "IamRolePolicyAttachments"
+    effect  = "Allow"
+    actions = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+    resources = [
+      "${local.iam_arn}:role/${local.monitoring_role_name}",
+      "${local.iam_arn}:role/${local.rotator_role_pattern}",
+    ]
+    condition {
+      test     = "ArnEquals"
+      variable = "iam:PolicyARN"
+      values   = local.attachable_policy_arns
+    }
+  }
+
+  statement {
+    sid     = "IamPassRoleToRds"
+    effect  = "Allow"
+    actions = ["iam:PassRole"]
+    resources = [
+      "${local.iam_arn}:role/${local.monitoring_role_name}",
+      "${local.iam_arn}:role/${local.proxy_role_name}",
+    ]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["monitoring.rds.amazonaws.com", "rds.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid       = "IamPassRoleToRotator"
+    effect    = "Allow"
+    actions   = ["iam:PassRole"]
+    resources = ["${local.iam_arn}:role/${local.rotator_role_pattern}"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["lambda.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid       = "IamRdsServiceLinkedRole"
+    effect    = "Allow"
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = ["${local.iam_arn}:role/aws-service-role/rds.amazonaws.com/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:AWSServiceName"
+      values   = ["rds.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid    = "RotatorApplication"
+    effect = "Allow"
+    actions = [
+      "serverlessrepo:CreateCloudFormationChangeSet",
+      "serverlessrepo:CreateCloudFormationTemplate",
+      "serverlessrepo:GetApplication",
+      "serverlessrepo:GetCloudFormationTemplate",
+    ]
+    resources = [local.rotator_application_arn]
+  }
+
+  statement {
+    sid    = "RotatorStack"
+    effect = "Allow"
+    actions = [
+      "cloudformation:CreateChangeSet",
+      "cloudformation:DeleteStack",
+      "cloudformation:DescribeChangeSet",
+      "cloudformation:DescribeStackEvents",
+      "cloudformation:DescribeStacks",
+      "cloudformation:ExecuteChangeSet",
+      "cloudformation:GetTemplate",
+      "cloudformation:TagResource",
+      "cloudformation:UntagResource",
+    ]
+    resources = [
+      "arn:${var.partition}:cloudformation:${var.region}:${var.account_id}:stack/${local.rotator_stack_name}/*",
+      "arn:${var.partition}:cloudformation:${var.region}:aws:transform/Serverless-2016-10-31",
+    ]
+  }
+
+  # Application code is staged by the Serverless Application Repository in its own buckets
+  statement {
+    sid       = "RotatorCode"
+    effect    = "Allow"
+    actions   = ["s3:GetObject"]
+    resources = ["arn:${var.partition}:s3:::awsserverlessrepo-changesets*"]
+  }
+
+  # CloudFormation creates the function with the caller's permissions
+  statement {
+    sid    = "RotatorFunction"
+    effect = "Allow"
+    actions = [
+      "lambda:AddPermission",
+      "lambda:CreateFunction",
+      "lambda:DeleteFunction",
+      "lambda:GetFunction",
+      "lambda:GetFunctionConfiguration",
+      "lambda:GetPolicy",
+      "lambda:ListTags",
+      "lambda:RemovePermission",
+      "lambda:TagResource",
+      "lambda:UntagResource",
+      "lambda:UpdateFunctionCode",
+      "lambda:UpdateFunctionConfiguration",
+    ]
+    resources = ["arn:${var.partition}:lambda:${var.region}:${var.account_id}:function:${local.rotator_name}"]
   }
 }
 

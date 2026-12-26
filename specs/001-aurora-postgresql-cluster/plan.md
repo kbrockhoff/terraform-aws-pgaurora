@@ -474,6 +474,77 @@ The module implements both levels, and `environment_type` chooses between them a
   - the `secret_string_wo_version` seed, which rotation supersedes
   - `serverlessv2_scaling_configuration` is not ignored
 
+## Implementation Notes
+
+Recorded during `/iac.implement`.
+
+- **T003, provider floor**: `hashicorp/aws >= 6.50, < 7.0`. Checked against the provider 6.75.0 schema
+  and the 5.x and 6.x changelogs:
+  - `serverlessv2_scaling_configuration.seconds_until_auto_pause` arrived in 5.81.0
+  - the ephemeral `aws_secretsmanager_random_password` arrived in 5.85.0
+  - `aws_secretsmanager_secret_version.secret_string_wo` arrived in 5.88.0
+  - `aws_db_proxy.default_auth_scheme` arrived in 6.15.0
+  - 6.50.0 fixed `Provider produced inconsistent final plan` when `secret_string_wo` references a
+    resource created in the same apply. The password-user seed references the new cluster's endpoint
+    and master secret, so 6.50 is the floor.
+- **T003, master password rotation**: `aws_rds_cluster` has no rotation-schedule argument for the managed
+  master secret. A non-default schedule uses `aws_secretsmanager_secret_rotation` with only
+  `rotation_rules`, which is managed rotation and needs no Lambda, on `master_user_secret[0].secret_arn`.
+- **T003, snapshots**: `aws_db_cluster_snapshot` does not return the master username. After a restore,
+  the setup SQL reads `aws_rds_cluster.main.master_username`, which the provider computes.
+- **T003, engine version**: `aws_rds_engine_version` is used with `version = <major or full version>`
+  and `latest = true`. The version and `parameter_group_family` both come from it, so a major-only input
+  follows new minor releases. Those upgrades are applied in place, during the maintenance window for the
+  Enhanced types.
+- **T004, proxy authentication**: confirmed from the provider documentation. `default_auth_scheme`
+  accepts `NONE` or `IAM_AUTH`, and `auth` blocks are required only when it is `NONE`. With `IAM_AUTH` the
+  proxy uses IAM from client to proxy and from proxy to database. Its role needs `rds-db:connect` on the
+  dbuser ARNs and no secrets. This matches FR-026.
+- **T002, rotation application version**: pinned to `1.1.770` (published 2026-12-23), after
+  `aws serverlessrepo list-application-versions` on 2026-12-26. AWS publishes versions about weekly. The
+  template's parameters match the module's (`endpoint`, `functionName`, `vpcSubnetIds`,
+  `vpcSecurityGroupIds`, `kmsKeyArn`, `masterSecretArn`, `masterSecretKmsKeyArn`), and its
+  `excludeCharacters` default is already `:/@"'\`. The template creates the function role itself (SAM policies
+  `AmazonRDSReadOnlyAccess`, `VPCAccessPolicy`, `AWSSecretsManagerRotationPolicy`, plus secret and KMS reads),
+  so the deployer allows attaching `AmazonRDSReadOnlyAccess` and matches the role as
+  `serverlessrepo-<name_prefix>-*`.
+
+### Deviations found during implementation
+
+- **Password seed generator**: `ephemeral "random_password"` from `hashicorp/random >= 3.7` replaces
+  `ephemeral "aws_secretsmanager_random_password"`. Terraform mock providers reject any configuration that
+  contains an ephemeral resource from a mocked provider, so the AWS generator made every `terraform test`
+  impossible without credentials. The value is still write-only (`secret_string_wo`), never in state or
+  plan, and excludes `:/@"'\`. This adds `hashicorp/random` to `required_providers`.
+- **Setup runner input**: `run-setup.sh` takes `STATEMENTS`, one base64-encoded statement per line, instead of
+  one `SQL_B64` blob split in the shell. Splitting happens in HCL (`local.setup_statements`), so the statement
+  list is visible in `terraform_data.setup.input` for tests and review, and the script never parses SQL.
+  The script never prints statement text, only the failing statement's index.
+- **pgAudit role**: setup creates `rds_pgaudit` (NOLOGIN) when audit logging is on, because
+  `pgaudit.role = 'rds_pgaudit'` expects the role to exist.
+- **Snapshot restore**: `master_username` is also null on restore, so the snapshot's master is kept.
+  `database_name` is not sent to RDS on restore, but still names the restored database setup runs in
+  (default `postgres`).
+- **Alarm topic policy**: the module topic gets an `aws_sns_topic_policy` allowing `sns:Publish` from
+  CloudWatch and RDS events in this account only.
+- **Outputs**: `alarm_topic_arn` (as specified) replaces the template's `alarm_sns_topic_arn`, and
+  `alarm_topic_name` replaces `alarm_sns_topic_name`. Added `database_name` and `instance_ids`.
+- **Deployer**: three policies (`main` 3.6K, `database` 3.8K, `network` 5.1K characters), generated from the
+  provider 6.75.0 lifecycle actions (deppolicy) and scoped by hand. They have not been tested with a live
+  apply and destroy. The rotator role is matched as `serverlessrepo-<name_prefix>-pwrotator-*`, because
+  CloudFormation generates its name.
+- **Checkov**: 9 inline skips with reasons. They cover variable-driven rotation and retention values,
+  security groups attached outside Terraform's view, actions that only accept `*`, AWS Backup plans, and
+  opt-in statement logging.
+- **Fixed during live validation**: with `enabled = false`, `app_user_connect_arns` and
+  `human_user_connect_arns` listed users with empty ARNs. They are now empty maps, covered by the
+  `disabled` mock test and `TestEnabledFalse`.
+- **Live validation (2026-12-26, dev account)**: `make validate` passes end to end, including the 5 plan-only
+  Terratest tests and the plan-JSON credential check (T055).
+- **Still blocked**: T033 and T034 (cost-estimation lookups). The generate-cost-estimation-module skill
+  requires validating every Pricing API filter through the `aws-mcp` server's `run_script` tool, whose tools
+  did not load in this session.
+
 ## Project Structure
 
 ### Documentation (this infrastructure)
