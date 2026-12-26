@@ -51,6 +51,11 @@ resource "aws_db_proxy_default_target_group" "main" {
     session_pinning_filters      = var.pool_config.session_pinning_filters
     init_query                   = var.pool_config.init_query
   }
+
+  lifecycle {
+    # A replaced proxy keeps its name, so re-apply the pool settings to the new proxy
+    replace_triggered_by = [aws_db_proxy.main[0].id]
+  }
 }
 
 resource "aws_db_proxy_target" "cluster" {
@@ -59,6 +64,11 @@ resource "aws_db_proxy_target" "cluster" {
   db_proxy_name         = aws_db_proxy.main[0].name
   target_group_name     = aws_db_proxy_default_target_group.main[0].name
   db_cluster_identifier = var.cluster_id
+
+  lifecycle {
+    # A replaced proxy keeps its name, so register the cluster with the new proxy
+    replace_triggered_by = [aws_db_proxy.main[0].id]
+  }
 }
 
 resource "aws_db_proxy_endpoint" "reader" {

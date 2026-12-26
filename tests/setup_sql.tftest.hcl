@@ -149,6 +149,22 @@ run "users_and_extensions" {
     error_message = "rds_iam goes to IAM users only"
   }
   assert {
+    condition     = contains(terraform_data.setup[0].input.statements, "REVOKE rds_iam FROM \"legacy\";") && !contains(terraform_data.setup[0].input.statements, "REVOKE rds_iam FROM \"app_rw\";")
+    error_message = "Password users must lose rds_iam, which would take precedence over password authentication"
+  }
+  assert {
+    condition     = contains(terraform_data.setup[0].input.statements, "REVOKE CREATE ON SCHEMA \"reporting\" FROM \"app_ro\";") && contains(terraform_data.setup[0].input.statements, "REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON ALL TABLES IN SCHEMA \"reporting\" FROM \"app_ro\";")
+    error_message = "Read-only users must lose write privileges left from an earlier read-write setting"
+  }
+  assert {
+    condition     = contains(terraform_data.setup[0].input.statements, "ALTER DEFAULT PRIVILEGES FOR ROLE \"postgres\" IN SCHEMA \"reporting\" REVOKE USAGE, UPDATE ON SEQUENCES FROM \"app_ro\";")
+    error_message = "Read-only users must lose write default privileges"
+  }
+  assert {
+    condition     = !contains(terraform_data.setup[0].input.statements, "REVOKE CREATE ON SCHEMA \"public\" FROM \"app_rw\";")
+    error_message = "Read-write users keep their privileges"
+  }
+  assert {
     condition     = contains(terraform_data.setup[0].input.statements, "GRANT rds_iam TO \"analyst\";")
     error_message = "Human users log in with IAM"
   }
@@ -253,5 +269,34 @@ run "force_ssl_cannot_be_overridden" {
   assert {
     condition     = one([for p in aws_rds_cluster_parameter_group.main[0].parameter : p.value if p.name == "rds.force_ssl"]) == "1"
     error_message = "rds.force_ssl must stay 1"
+  }
+}
+
+run "declared_clone_suffix_user" {
+  command = plan
+
+  variables {
+    users_config = {
+      app_users = {
+        report_clone = { schemas = ["reporting"] }
+        viewer       = { access = "read_only", schemas = ["reporting"] }
+      }
+    }
+  }
+
+  override_resource {
+    target          = aws_rds_cluster.main
+    override_during = plan
+    values = {
+      master_username     = "postgres"
+      cluster_resource_id = "cluster-ABCDEFGHIJKLMNOP"
+      arn                 = "arn:aws:rds:us-east-1:123456789012:cluster:test"
+      master_user_secret  = [{ secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!cluster-1", kms_key_id = "k", secret_status = "active" }]
+    }
+  }
+
+  assert {
+    condition     = contains(terraform_data.setup[0].input.statements, "ALTER DEFAULT PRIVILEGES FOR ROLE \"postgres\", \"report_clone\" IN SCHEMA \"reporting\" GRANT SELECT ON TABLES TO \"viewer\";")
+    error_message = "A declared user whose name ends in _clone must be resolved by its exact name"
   }
 }

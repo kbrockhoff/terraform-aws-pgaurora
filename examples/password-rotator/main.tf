@@ -49,7 +49,10 @@ resource "aws_vpc_security_group_ingress_rule" "rotator" {
 }
 
 # A secret for a user created outside the module (for example by a migration tool).
-# Seed it with the user's current password before the first rotation.
+# Deploy in two stages: create the secret, seed it with the user's credentials (engine, host,
+# port, dbname, username, password and masterarn), then attach rotation. With
+# rotate_immediately = false, Secrets Manager still runs the function's testSecret step when
+# rotation is configured, and that test fails until the secret holds valid credentials.
 resource "aws_secretsmanager_secret" "reporting" {
   name       = "${var.name_prefix}/external/reporting"
   kms_key_id = module.main.kms_key_arn

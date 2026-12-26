@@ -20,10 +20,14 @@ locals {
 
   # Read-write roles that create objects; the master needs membership to set their default privileges
   read_write_users = sort([for k, v in local.setup_users : k if v.access == "read_write"])
-  owner_roles = concat(
-    local.read_write_users,
-    [for name in local.read_write_users : "${name}_clone" if contains(keys(local.password_users), name)],
+
+  # Each object-creating role and the declared user whose schemas it writes to. Generated
+  # alternate roles map to their password user; declared names are never rewritten.
+  owner_role_users = concat(
+    [for name in local.read_write_users : { role = name, user = name }],
+    [for name in local.read_write_users : { role = "${name}_clone", user = name } if contains(keys(local.password_users), name)],
   )
+  owner_roles = [for o in local.owner_role_users : o.role]
 
   setup_schemas = sort(distinct(concat(
     flatten([for v in values(local.setup_users) : v.schemas]),
@@ -33,8 +37,8 @@ locals {
   # Roles whose new objects are covered by default privileges, per schema
   schema_creators = {
     for s in local.setup_schemas : s => join(", ", [
-      for r in concat([local.setup_master_username], local.owner_roles) : "\"${r}\""
-      if r == local.setup_master_username || contains(try(local.setup_users[trimsuffix(r, "_clone")].schemas, []), s)
+      for o in concat([{ role = local.setup_master_username, user = null }], local.owner_role_users) : "\"${o.role}\""
+      if o.user == null || contains(try(local.setup_users[o.user].schemas, []), s)
     ])
   }
 
@@ -57,6 +61,8 @@ locals {
     extensions            = local.all_extensions
     roles                 = local.setup_roles
     iam_roles             = sort(keys(local.iam_users))
+    password_roles        = sort(keys(local.password_users))
+    engine_major_version  = local.engine_major_version
     owner_roles           = local.owner_roles
     grant_users           = sort(keys(local.setup_users))
     grants                = local.setup_grants
@@ -69,9 +75,10 @@ locals {
 resource "terraform_data" "setup" {
   count = local.setup_requested ? 1 : 0
 
-  # Runs again only when the statements change or the cluster is replaced
+  # Runs again when the statements or target database change, or the cluster is replaced
   triggers_replace = [
     sha256(join("\n", local.setup_statements)),
+    local.setup_database,
     aws_rds_cluster.main[0].cluster_resource_id,
   ]
 
@@ -95,4 +102,12 @@ resource "terraform_data" "setup" {
   depends_on = [
     aws_rds_cluster_instance.main,
   ]
+
+  lifecycle {
+    # A restored cluster keeps the snapshot's master username, which is only known after creation
+    precondition {
+      condition     = !contains(keys(local.setup_users), local.setup_master_username)
+      error_message = "A declared user has the same name as the cluster's master user. Rename the user."
+    }
+  }
 }

@@ -6,7 +6,8 @@ resource "aws_security_group" "proxy" {
   #checkov:skip=CKV2_AWS_5:Attached to the proxy and its endpoint through vpc_security_group_ids in main.tf
   count = var.enabled ? 1 : 0
 
-  name        = "${var.name_prefix}-proxy"
+  # A generated name lets create_before_destroy create the replacement next to the old group
+  name_prefix = "${var.name_prefix}-proxy-"
   description = "RDS Proxy for ${var.cluster_id}"
   vpc_id      = var.vpc_id
 

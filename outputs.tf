@@ -43,7 +43,7 @@ output "engine_version_actual" {
 }
 
 output "instance_ids" {
-  description = "Map of instance key (01, 02, ...) to DB instance identifier. 01 is created as the writer."
+  description = "Map of instance key (01, 02, ...) to DB instance identifier. The writer is whichever instance Aurora creates first; use cluster_endpoint for writes."
   value       = { for k, v in aws_rds_cluster_instance.main : k => v.identifier }
 }
 

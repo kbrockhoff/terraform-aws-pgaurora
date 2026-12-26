@@ -3,6 +3,11 @@ output "proxy_arn" {
   value       = var.enabled ? aws_db_proxy.main[0].arn : ""
 }
 
+output "client_connect_arns" {
+  description = "Map of user name to the rds-db:connect ARN clients need to connect through the proxy (dbuser:prx-<id>/<user>). Cluster-scoped ARNs do not authorize proxy connections."
+  value       = var.enabled ? local.client_connect_arns : {}
+}
+
 output "proxy_endpoint" {
   description = "Read-write proxy endpoint. Connect with an IAM auth token generated for this host and TLS."
   value       = var.enabled ? aws_db_proxy.main[0].endpoint : ""

@@ -16,7 +16,7 @@ locals {
   aurora_io_requests = var.aurora_io_optimized ? 0 : var.aurora_io_requests
 
   # RDS Proxy bills a Serverless v2 cluster per ACU and a provisioned cluster per instance vCPU
-  rds_proxy_serverless = var.aurora_serverless_acu_hours > 0
+  rds_proxy_serverless = var.aurora_compute_model == "serverless"
 
   # Lookups that ran; a lookup is skipped when its quantity is zero
   pricing_results = local.pricing_enabled ? merge(

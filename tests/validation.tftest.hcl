@@ -92,6 +92,35 @@ run "too_many_readers" {
   expect_failures = [var.cluster_config]
 }
 
+run "fractional_reader_count" {
+  command = plan
+  variables {
+    cluster_config = { reader_count = 0.5 }
+  }
+  expect_failures = [var.cluster_config]
+}
+
+run "master_role_as_user" {
+  command = plan
+  variables {
+    users_config = {
+      human_users = { postgres = {} }
+    }
+  }
+  expect_failures = [var.users_config]
+}
+
+run "clone_name_collision" {
+  command = plan
+  variables {
+    users_config = {
+      app_users   = { app = { auth = "password" } }
+      human_users = { app_clone = {} }
+    }
+  }
+  expect_failures = [var.users_config]
+}
+
 run "invalid_user_name" {
   command = plan
   variables {

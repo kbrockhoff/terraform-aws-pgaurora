@@ -13,6 +13,17 @@ variable "region" {
 # Product selectors
 # ----
 
+variable "aurora_compute_model" {
+  description = "Compute model of the cluster, serverless or provisioned. Selects RDS Proxy pricing per ACU or per vCPU."
+  type        = string
+  default     = "provisioned"
+
+  validation {
+    condition     = contains(["serverless", "provisioned"], var.aurora_compute_model)
+    error_message = "aurora_compute_model must be \"serverless\" or \"provisioned\"."
+  }
+}
+
 variable "aurora_io_optimized" {
   description = "Price the cluster with the Aurora I/O-Optimized storage configuration instead of Aurora Standard"
   type        = bool

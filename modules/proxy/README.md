@@ -34,15 +34,16 @@ module "proxy" {
 }
 ```
 
-Grant application roles `rds-db:connect` on the ARNs from the root module's `app_user_connect_arns`. The
-same ARNs authorize connections through the proxy. Generate the token for the proxy host:
+Grant application roles `rds-db:connect` on the ARNs from this module's `client_connect_arns`
+(`dbuser:prx-<id>/<user>`). The root module's `app_user_connect_arns` authorize direct cluster connections only.
+Generate the token for the proxy host:
 
 ```sh
 aws rds generate-db-auth-token --hostname <proxy_endpoint> --port 5432 --username orders_api
 ```
 
-Pool defaults: idle client timeout 1800 s, borrow timeout 120 s, max connections 80 %, max idle 40 %, and the
-`EXCLUDE_VARIABLE_SETS` pinning filter. Override them with `pool_config`.
+Pool defaults: idle client timeout 1800 s, borrow timeout 120 s, max connections 80 % and max idle 40 %.
+Override them with `pool_config`. Session pinning filters are not supported for PostgreSQL.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
@@ -97,7 +98,7 @@ No modules.
 | <a name="input_debug_logging"></a> [debug\_logging](#input\_debug\_logging) | Log the SQL statements passing through the proxy. Leave off outside troubleshooting: statements can contain sensitive data. | `bool` | `false` | no |
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources | `bool` | `true` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | Retention of the proxy log group | `number` | `30` | no |
-| <a name="input_pool_config"></a> [pool\_config](#input\_pool\_config) | Connection pool settings for the proxy's default target group, plus the client idle timeout | <pre>object({<br/>    idle_client_timeout          = optional(number, 1800)<br/>    connection_borrow_timeout    = optional(number, 120)<br/>    max_connections_percent      = optional(number, 80)<br/>    max_idle_connections_percent = optional(number, 40)<br/>    session_pinning_filters      = optional(list(string), ["EXCLUDE_VARIABLE_SETS"])<br/>    init_query                   = optional(string)<br/>  })</pre> | `{}` | no |
+| <a name="input_pool_config"></a> [pool\_config](#input\_pool\_config) | Connection pool settings for the proxy's default target group, plus the client idle timeout | <pre>object({<br/>    idle_client_timeout          = optional(number, 1800)<br/>    connection_borrow_timeout    = optional(number, 120)<br/>    max_connections_percent      = optional(number, 80)<br/>    max_idle_connections_percent = optional(number, 40)<br/>    session_pinning_filters      = optional(list(string), [])<br/>    init_query                   = optional(string)<br/>  })</pre> | `{}` | no |
 | <a name="input_reader_endpoint_enabled"></a> [reader\_endpoint\_enabled](#input\_reader\_endpoint\_enabled) | Create a read-only proxy endpoint that routes to the cluster's readers. Enable only when the cluster has readers. | `bool` | `false` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags to apply to all resources | `map(string)` | `{}` | no |
 
@@ -105,6 +106,7 @@ No modules.
 
 | Name | Description |
 | ---- | ----------- |
+| <a name="output_client_connect_arns"></a> [client\_connect\_arns](#output\_client\_connect\_arns) | Map of user name to the rds-db:connect ARN clients need to connect through the proxy (dbuser:prx-<id>/<user>). Cluster-scoped ARNs do not authorize proxy connections. |
 | <a name="output_proxy_arn"></a> [proxy\_arn](#output\_proxy\_arn) | ARN of the RDS Proxy |
 | <a name="output_proxy_endpoint"></a> [proxy\_endpoint](#output\_proxy\_endpoint) | Read-write proxy endpoint. Connect with an IAM auth token generated for this host and TLS. |
 | <a name="output_proxy_reader_endpoint"></a> [proxy\_reader\_endpoint](#output\_proxy\_reader\_endpoint) | Read-only proxy endpoint. Empty unless reader\_endpoint\_enabled. |

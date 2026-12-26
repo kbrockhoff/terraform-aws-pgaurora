@@ -107,7 +107,7 @@ variable "pool_config" {
     connection_borrow_timeout    = optional(number, 120)
     max_connections_percent      = optional(number, 80)
     max_idle_connections_percent = optional(number, 40)
-    session_pinning_filters      = optional(list(string), ["EXCLUDE_VARIABLE_SETS"])
+    session_pinning_filters      = optional(list(string), [])
     init_query                   = optional(string)
   })
   default = {}
@@ -119,6 +119,11 @@ variable "pool_config" {
       var.pool_config.max_idle_connections_percent <= var.pool_config.max_connections_percent
     )
     error_message = "max_connections_percent must be 1-100, and max_idle_connections_percent between 0 and max_connections_percent."
+  }
+
+  validation {
+    condition     = length(var.pool_config.session_pinning_filters) == 0
+    error_message = "session_pinning_filters is not supported for PostgreSQL proxies; leave it empty."
   }
 }
 

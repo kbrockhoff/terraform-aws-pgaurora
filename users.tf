@@ -59,6 +59,12 @@ resource "aws_secretsmanager_secret_version" "password_user_seed" {
     masterarn = aws_rds_cluster.main[0].master_user_secret[0].secret_arn
   })
   secret_string_wo_version = 1
+
+  lifecycle {
+    # The write-only payload is not diffed, so a replaced cluster (new endpoint and master secret)
+    # needs a new seed version
+    replace_triggered_by = [aws_rds_cluster.main[0].cluster_resource_id]
+  }
 }
 
 module "password_rotator" {
@@ -101,6 +107,11 @@ resource "aws_secretsmanager_secret_rotation" "password_user" {
 
   rotation_rules {
     automatically_after_days = var.users_config.password_rotation_days
+  }
+
+  lifecycle {
+    # Re-created with a replaced cluster so the immediate rotation replaces the new seed password
+    replace_triggered_by = [aws_secretsmanager_secret_version.password_user_seed[each.key]]
   }
 
   # The roles must exist, and the rotator must reach the cluster, before the first rotation

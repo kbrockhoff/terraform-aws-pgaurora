@@ -32,7 +32,7 @@ never fails the plan in a region that lacks the product (RDS Proxy is not offere
 
 - On-demand prices only; no Savings Plans, Reserved Instances or account free tiers.
 - Tiered prices use the lowest paid tier.
-- RDS Proxy capacity follows the cluster: for Serverless v2, the average ACUs
+- RDS Proxy capacity follows `aurora_compute_model`: for Serverless v2, the average ACUs
   (`aurora_serverless_acu_hours / 730`) with the 8 ACU minimum; for provisioned clusters, the
   instance class vCPUs (from its pricing product) times the average instance count.
 - Performance Insights uses the free 7-day retention, and Database Insights runs in its free
@@ -74,6 +74,7 @@ No resources.
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_region"></a> [region](#input\_region) | AWS region where the parent module deploys its resources, e.g. us-west-2 | `string` | n/a | yes |
 | <a name="input_aurora_backup_storage_gb"></a> [aurora\_backup\_storage\_gb](#input\_aurora\_backup\_storage\_gb) | Backup storage in GB beyond the free allowance (100% of cluster storage) | `number` | `0` | no |
+| <a name="input_aurora_compute_model"></a> [aurora\_compute\_model](#input\_aurora\_compute\_model) | Compute model of the cluster, serverless or provisioned. Selects RDS Proxy pricing per ACU or per vCPU. | `string` | `"provisioned"` | no |
 | <a name="input_aurora_instance_class"></a> [aurora\_instance\_class](#input\_aurora\_instance\_class) | Provisioned instance class to price, e.g. db.r8g.large. Used only when aurora\_instance\_hours is above zero. | `string` | `"db.r8g.large"` | no |
 | <a name="input_aurora_instance_hours"></a> [aurora\_instance\_hours](#input\_aurora\_instance\_hours) | Provisioned instance hours per month across all instances, e.g. 730 per always-on instance | `number` | `0` | no |
 | <a name="input_aurora_io_optimized"></a> [aurora\_io\_optimized](#input\_aurora\_io\_optimized) | Price the cluster with the Aurora I/O-Optimized storage configuration instead of Aurora Standard | `bool` | `false` | no |

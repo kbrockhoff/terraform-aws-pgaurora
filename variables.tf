@@ -119,8 +119,12 @@ variable "cluster_config" {
   }
 
   validation {
-    condition     = var.cluster_config.reader_count == null || (coalesce(var.cluster_config.reader_count, 0) >= 0 && coalesce(var.cluster_config.reader_count, 0) <= 15)
-    error_message = "reader_count must be between 0 and 15."
+    condition = var.cluster_config.reader_count == null || (
+      coalesce(var.cluster_config.reader_count, 0) >= 0 &&
+      coalesce(var.cluster_config.reader_count, 0) <= 15 &&
+      floor(coalesce(var.cluster_config.reader_count, 0)) == coalesce(var.cluster_config.reader_count, 0)
+    )
+    error_message = "reader_count must be a whole number between 0 and 15."
   }
 
   validation {
@@ -247,6 +251,23 @@ variable "users_config" {
   validation {
     condition     = length(setintersection(keys(var.users_config.app_users), keys(var.users_config.human_users))) == 0
     error_message = "A user name cannot be both an app user and a human user."
+  }
+
+  # New clusters use postgres as the master role; a restored cluster is checked against its actual
+  # master username before setup runs (terraform_data.setup precondition)
+  validation {
+    condition     = !contains(concat(keys(var.users_config.app_users), keys(var.users_config.human_users)), "postgres")
+    error_message = "postgres is the master role and cannot be declared as a user."
+  }
+
+  # Each password user's alternate role <name>_clone must not be a declared user
+  validation {
+    condition = alltrue([
+      for name, u in var.users_config.app_users : !contains(
+        concat(keys(var.users_config.app_users), keys(var.users_config.human_users)), "${name}_clone"
+      ) if u.auth == "password"
+    ])
+    error_message = "A password user's alternate role name (<name>_clone) cannot also be declared as a user."
   }
 
   validation {
@@ -416,7 +437,8 @@ variable "cost_estimation_config" {
     - serverless_average_acu: average ACUs per Serverless v2 instance. Null uses the minimum
       capacity, or 0.5 ACU when the minimum is 0.
     - serverless_active_hours: hours per month Serverless v2 instances run. Null uses 730, or
-      160 when the cluster can pause (minimum capacity 0).
+      160 when the cluster can pause (minimum capacity 0 and no RDS Proxy, which keeps
+      instances from pausing).
     - log_ingestion_gb: CloudWatch Logs ingestion per month (PostgreSQL logs and Enhanced
       Monitoring).
     - rds_proxy_enabled: include an RDS Proxy from the proxy submodule in front of the cluster.

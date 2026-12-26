@@ -108,7 +108,7 @@ resource "aws_cloudwatch_metric_alarm" "connections" {
 
   alarm_name          = "${local.cluster_identifier}-${each.key}-connections"
   alarm_description   = "Database connections outside the expected band on ${local.cluster_identifier}-${each.key}"
-  comparison_operator = "GreaterThanUpperThreshold"
+  comparison_operator = "LessThanLowerOrGreaterThanUpperThreshold"
   evaluation_periods  = 5
   datapoints_to_alarm = 3
   threshold_metric_id = "band"

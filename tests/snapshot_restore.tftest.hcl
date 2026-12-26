@@ -191,3 +191,43 @@ run "restored_master_username_in_setup_sql" {
     error_message = "Setup must run in the restored database named by database_name"
   }
 }
+
+# A restored cluster keeps the snapshot's master username, so the collision check runs before setup
+run "user_named_after_restored_master" {
+  command = plan
+
+  variables {
+    cluster_config = {
+      snapshot_identifier = "arn:aws:rds:us-east-1:123456789012:cluster-snapshot:source-16"
+      engine_version      = "16"
+      database_name       = "legacy"
+    }
+    users_config = {
+      app_users = { dbadmin = {} }
+    }
+  }
+
+  override_data {
+    target = data.aws_db_cluster_snapshot.source
+    values = { engine = "aurora-postgresql", engine_version = "16.6" }
+  }
+
+  override_resource {
+    target          = aws_kms_key.main
+    override_during = plan
+    values          = { arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555" }
+  }
+
+  override_resource {
+    target          = aws_rds_cluster.main
+    override_during = plan
+    values = {
+      master_username     = "dbadmin"
+      cluster_resource_id = "cluster-ABCDEFGHIJKLMNOP"
+      arn                 = "arn:aws:rds:us-east-1:123456789012:cluster:test"
+      master_user_secret  = [{ secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!cluster-1", kms_key_id = "k", secret_status = "active" }]
+    }
+  }
+
+  expect_failures = [terraform_data.setup]
+}
