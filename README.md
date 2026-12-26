@@ -1,48 +1,7 @@
-# Terraform Module Template
+# AWS Aurora PostgreSQL Terraform Module
 
-> **📋 Template Setup Instructions**
->
-> After cloning this template repository, complete these setup steps:
->
-> 1. **Configure GitHub repository settings:**
->    - Under **Settings → Actions → General**
->      - Enable **Allow all actions and reusable workflows**
->      - Set **Workflow permissions** to "Read and write permissions"
->      - Enable **Workflow permissions** "Allow GitHub Actions to create and approve pull requests"
->
-> 2. **Configure repository secrets:**
->    - Under **Settings → Environments**
->      - Create `development` environment
->      - Add `AWS_ROLE_ARN` secret for GitHub Actions AWS access to your AWS development account
->    - Under **Settings → Secrets and variables → Actions → Repository secrets**
->      - Add `RELEASE_PLEASE_TOKEN` secret (Personal Access Token with repo permissions)
->    - For AWS authentication, ensure your IAM role has cross-account trust with GitHub OIDC
->
-> 3. **Configure main branch protection:**
->    - Under **Settings → Rules → Rulesets**
->      - Create new ruleset which applies to default branch and is set to Active
->      - Enable **Require a pull request before merging**
->      - Enable other rules as needed for your workflow
->
-> 4. **Replace placeholder text:**
->    - Find and replace all instances of `replace-me` with your actual module name
->    - Find and replace all instances of `replace` with appropriate values
->    - Update `CLOUD` and `XXX` placeholders with your target cloud provider and resources
->
-> 5. **Update module metadata:**
->    - Modify `locals.tf` → `ModuleName` to match your module using Terraform registry naming conventions
->    - Update repository URLs and documentation
->    - Customize examples and tests for your specific resources
->
-> 6. **Configure the beads ELT workflow** (`.github/workflows/beads-elt-raw.yml`):
->    - Under **Settings → Secrets and variables → Actions → Repository secrets**
->      - Add `DOLT_ELT_AWS_ROLE_ARN` secret with the ARN of the IAM role that loads beads data into the lakehouse raw zone
->      - Ensure the role trusts GitHub OIDC for this repository and can write to the `bc-lakehouse-prod-raw` table bucket
->    - Change the minutes (first) value of the `schedule` cron expression so cloned repos don't all poll at the same time
->    - Run the workflow once manually (**Actions → Beads ELT raw load → Run workflow**) to verify the setup
-
-This is a standardized multi-cloud Terraform module template that follows Brockhoff Cloud standards and integrates with the
-`terraform-external-context` module for consistent naming and tagging across AWS, Azure, and GCP.
+Provisions a productionized Aurora PostgreSQL cluster and associated resources the Brockhoff Cloud way.
+It integrates with the `terraform-external-context` module for consistent naming and tagging across AWS, Azure, and GCP.
 
 ## Features
 

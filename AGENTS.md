@@ -1,6 +1,6 @@
-# CLOUD XXX Terraform Module Guide for AI Agents
+# AWS Aurora PostgreSQL Terraform Module Guide for AI Agents
 
-What the goal of this module is.
+Provisions a productionized Amazon Aurora PostgreSQL cluster and associated resources the Brockhoff Cloud way.
 
 ## Components
 
