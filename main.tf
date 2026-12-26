@@ -69,7 +69,7 @@ resource "aws_rds_cluster" "main" {
   preferred_maintenance_window = var.cluster_config.preferred_maintenance_window
   deletion_protection          = local.effective_deletion_protection
   skip_final_snapshot          = local.effective_skip_final_snapshot
-  # Always set, because it is ignored after creation: skip_final_snapshot can be turned off later
+  # Always set, because it is ignored after creation: keep_final_snapshot can be turned on later
   final_snapshot_identifier   = local.final_snapshot_identifier
   copy_tags_to_snapshot       = true
   apply_immediately           = local.effective_apply_immediately

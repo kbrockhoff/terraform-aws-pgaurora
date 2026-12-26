@@ -400,7 +400,8 @@ A `locals.environment_defaults` map (extending the template's existing map) hold
 | Min ACU / auto-pause | 0 / 300 s | 0 / 1800 s | 0 / 1800 s | — | — | — |
 | Readers | 0 | 0 | 0 | 1 | 1 | 2 |
 | Backup retention (days) | 1 | 7 | 7 | 14 | 30 | 35 |
-| Deletion protection, final snapshot | no | no | no | yes | yes | yes |
+| Deletion protection | no | no | no | yes | yes | yes |
+| Final snapshot (`keep_final_snapshot`; key deletion denied while on) | no | no | no | no | yes | yes |
 | `apply_immediately` | yes | yes | yes | no | no | no |
 | Log retention (days) | 7 | 7 | 7 | 30 | 90 | 90 |
 | Enhanced Monitoring (interval) | off | off | off | off | 60 s | 15 s |
@@ -452,7 +453,8 @@ The module implements both levels, and `environment_type` chooses between them a
   subnets, the managed master password and IAM authentication. This follows Principle I, which allows no
   weaker security for Baseline.
 - **Enhanced (UAT, Production, MissionCritical)**: provisioned Graviton instances, readers in other AZs,
-  point-in-time recovery up to 35 days, deletion protection, a final snapshot, changes deferred to the
+  point-in-time recovery up to 35 days, deletion protection, a final snapshot (Production and
+  MissionCritical, with the key protected from deletion), changes deferred to the
   maintenance window, Enhanced Monitoring, Performance Insights and alarms.
 - **Optional extras**: the proxy, password users (which bring in the rotator), pgAudit, I/O-Optimized
   storage and extensions. Each is opt-in, so Baseline stays minimal unless a consumer asks for more

@@ -67,7 +67,7 @@ verifications that the plan left open
   - **`cluster_config`**: `engine_version` (default `"17"`), `size_category`
     (`8G|32G|128G|256G`, default `8G`), `compute_model` (`serverless|provisioned|null`), `instance_class`,
     `min_capacity`, `max_capacity`, `reader_count` (0–15 or null), `io_optimized`, `database_name`,
-    `snapshot_identifier`, `deletion_protection`, `skip_final_snapshot`,
+    `snapshot_identifier`, `deletion_protection` (final snapshots: top-level `keep_final_snapshot`),
     `apply_immediately`, `preferred_backup_window`, `preferred_maintenance_window`,
     `allow_major_version_upgrade`, `master_password_rotation_days`,
     `cluster_parameters`/`instance_parameters` (list of `{name, value, apply_method}`)

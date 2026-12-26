@@ -177,6 +177,11 @@ run "uat" {
   }
 
   assert {
+    condition     = aws_rds_cluster.main[0].skip_final_snapshot && !anytrue([for st in data.aws_iam_policy_document.kms_key_policy[0].statement : st.sid == "DenyKeyDeletionWhileFinalSnapshotKept"])
+    error_message = "UAT is non-production: no final snapshot and the key stays deletable"
+  }
+
+  assert {
     condition     = length(aws_rds_cluster.main[0].serverlessv2_scaling_configuration) == 0
     error_message = "UAT must be provisioned"
   }
@@ -215,6 +220,11 @@ run "production" {
 
   variables {
     environment_type = "Production"
+  }
+
+  assert {
+    condition     = !aws_rds_cluster.main[0].skip_final_snapshot && anytrue([for st in data.aws_iam_policy_document.kms_key_policy[0].statement : st.sid == "DenyKeyDeletionWhileFinalSnapshotKept"])
+    error_message = "Production keeps a final snapshot and protects its key from deletion"
   }
 
   assert {
@@ -286,9 +296,9 @@ run "none_with_explicit_config" {
       instance_class      = "db.r7g.xlarge"
       reader_count        = 1
       deletion_protection = false
-      skip_final_snapshot = true
       apply_immediately   = true
     }
+    keep_final_snapshot = false
     compliance_config = {
       backup_retention_days = 10
       log_retention_days    = 14
@@ -355,5 +365,19 @@ run "disabled" {
   assert {
     condition     = output.cluster_id == "" && output.writer_endpoint == "" && length(output.app_user_connect_arns) == 0
     error_message = "Outputs must be empty when disabled"
+  }
+}
+
+run "development_keeps_final_snapshot" {
+  command = plan
+
+  variables {
+    environment_type    = "Development"
+    keep_final_snapshot = true
+  }
+
+  assert {
+    condition     = !aws_rds_cluster.main[0].skip_final_snapshot && anytrue([for st in data.aws_iam_policy_document.kms_key_policy[0].statement : st.sid == "DenyKeyDeletionWhileFinalSnapshotKept"])
+    error_message = "keep_final_snapshot = true overrides the environment default and protects the key"
   }
 }

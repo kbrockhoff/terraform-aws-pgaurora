@@ -58,6 +58,18 @@ variable "networktags_name" {
 # Cluster
 # ----
 
+variable "keep_final_snapshot" {
+  description = <<-EOT
+    Take a final snapshot when the cluster is destroyed. Null uses the environment_type default: true for
+    Production and MissionCritical, false otherwise. While true, the module-created KMS key's policy denies
+    kms:ScheduleKeyDeletion so the key that encrypts the snapshot cannot be deleted: terraform destroy
+    removes the cluster (taking the snapshot) and then fails at the key. Remove the key from state to
+    finish, or set this to false and apply before destroying to delete the key with the cluster.
+  EOT
+  type        = bool
+  default     = null
+}
+
 variable "cluster_config" {
   description = <<-EOT
     Cluster settings. Attributes left null take the environment_type default.
@@ -84,7 +96,6 @@ variable "cluster_config" {
     database_name                 = optional(string)
     snapshot_identifier           = optional(string)
     deletion_protection           = optional(bool)
-    skip_final_snapshot           = optional(bool)
     apply_immediately             = optional(bool)
     preferred_backup_window       = optional(string, "07:00-08:00")
     preferred_maintenance_window  = optional(string, "sun:08:30-sun:09:30")

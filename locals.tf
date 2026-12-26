@@ -13,7 +13,7 @@ locals {
       reader_count                 = 0
       backup_retention_days        = 7
       deletion_protection          = true
-      skip_final_snapshot          = false
+      keep_final_snapshot          = false
       apply_immediately            = false
       log_retention_days           = 30
       monitoring_enabled           = false
@@ -32,7 +32,7 @@ locals {
       reader_count                 = 0
       backup_retention_days        = 1 # Aurora minimum
       deletion_protection          = false
-      skip_final_snapshot          = true
+      keep_final_snapshot          = false
       apply_immediately            = true
       log_retention_days           = 7
       monitoring_enabled           = false
@@ -51,7 +51,7 @@ locals {
       reader_count                 = 0
       backup_retention_days        = 7
       deletion_protection          = false
-      skip_final_snapshot          = true
+      keep_final_snapshot          = false
       apply_immediately            = true
       log_retention_days           = 7
       monitoring_enabled           = false
@@ -70,7 +70,7 @@ locals {
       reader_count                 = 0
       backup_retention_days        = 7
       deletion_protection          = false
-      skip_final_snapshot          = true
+      keep_final_snapshot          = false
       apply_immediately            = true
       log_retention_days           = 7
       monitoring_enabled           = false
@@ -89,7 +89,7 @@ locals {
       reader_count                 = 1
       backup_retention_days        = 14
       deletion_protection          = true
-      skip_final_snapshot          = false
+      keep_final_snapshot          = false
       apply_immediately            = false
       log_retention_days           = 30
       monitoring_enabled           = false # Opt-in for UAT (principles v1.1.0, Principle IV)
@@ -108,7 +108,7 @@ locals {
       reader_count                 = 1
       backup_retention_days        = 30
       deletion_protection          = true
-      skip_final_snapshot          = false
+      keep_final_snapshot          = true
       apply_immediately            = false
       log_retention_days           = 90
       monitoring_enabled           = true
@@ -127,7 +127,7 @@ locals {
       reader_count                 = 2
       backup_retention_days        = 35
       deletion_protection          = true
-      skip_final_snapshot          = false
+      keep_final_snapshot          = true
       apply_immediately            = false
       log_retention_days           = 90
       monitoring_enabled           = true
@@ -195,7 +195,8 @@ locals {
   instance_count                = 1 + local.effective_reader_count
   effective_backup_retention    = coalesce(var.compliance_config.backup_retention_days, local.env.backup_retention_days)
   effective_deletion_protection = coalesce(var.cluster_config.deletion_protection, local.env.deletion_protection)
-  effective_skip_final_snapshot = coalesce(var.cluster_config.skip_final_snapshot, local.env.skip_final_snapshot)
+  effective_keep_final_snapshot = coalesce(var.keep_final_snapshot, local.env.keep_final_snapshot)
+  effective_skip_final_snapshot = !local.effective_keep_final_snapshot
   effective_apply_immediately   = coalesce(var.cluster_config.apply_immediately, local.env.apply_immediately)
   effective_log_retention_days  = coalesce(var.compliance_config.log_retention_days, local.env.log_retention_days)
   effective_monitoring_enabled  = coalesce(var.monitoring_config.enabled, local.env.monitoring_enabled)

@@ -35,6 +35,21 @@ locals {
 data "aws_iam_policy_document" "kms_key_policy" {
   count = var.enabled && var.encryption_config.create_kms_key ? 1 : 0
 
+  # The final snapshot is encrypted with this key and is unusable without it
+  dynamic "statement" {
+    for_each = local.effective_keep_final_snapshot ? [1] : []
+    content {
+      sid    = "DenyKeyDeletionWhileFinalSnapshotKept"
+      effect = "Deny"
+      principals {
+        type        = "AWS"
+        identifiers = ["*"]
+      }
+      actions   = ["kms:ScheduleKeyDeletion"]
+      resources = ["*"]
+    }
+  }
+
   # Account administration through IAM
   statement {
     sid    = "EnableRootAccess"

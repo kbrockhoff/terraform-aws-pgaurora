@@ -166,9 +166,11 @@ A public, versioned module that:
   The source module's resilience-tier instance counts (1 / 2 / 3) carry forward as this mapping.
 - **FR-009**: Automated backup retention MUST meet each environment type's advertised RPO, as shown in the
   README's RPO/RTO table. Point-in-time recovery MUST be available for UAT, Production and MissionCritical.
-- **FR-010**: For UAT, Production and MissionCritical, the module MUST enable deletion protection and take a
-  final snapshot on destroy, and it MUST defer disruptive changes to the maintenance window. For Baseline
-  types it MUST allow fast teardown: no deletion protection, no final snapshot, and immediate changes. Every
+- **FR-010**: For UAT, Production and MissionCritical, the module MUST enable deletion protection and defer
+  disruptive changes to the maintenance window. Production and MissionCritical MUST take a final snapshot on
+  destroy; other types MUST NOT by default. While a final snapshot is kept, the module-created encryption key
+  MUST be protected from deletion, because the snapshot cannot be restored without it. For Baseline types the
+  module MUST allow fast teardown: no deletion protection, no final snapshot, and immediate changes. Every
   one of these settings MUST remain individually overridable.
 - **FR-011**: The module MUST let consumers set preferred backup and maintenance windows. Minor engine
   version upgrades MUST be applied automatically within the maintenance window.
