@@ -11,6 +11,7 @@ locals {
     main     = data.aws_iam_policy_document.main[0].json
     database = data.aws_iam_policy_document.database[0].json
     network  = data.aws_iam_policy_document.network[0].json
+    iam      = data.aws_iam_policy_document.iam[0].json
   } : {}
 
   attach_to_role = var.enabled && var.iam_role_name != ""
@@ -27,9 +28,14 @@ locals {
   cluster_identifier = var.name_prefix
   rotator_name       = "${var.name_prefix}-pwrotator"
   rotator_stack_name = "serverlessrepo-${local.rotator_name}"
-  # CloudFormation names the rotator role <stack>-<logical id>-<suffix>, truncated to 64 characters, so only
-  # the stack name's start is stable. It can never match the cicdrole role (<name_prefix>-cicd-deployer).
-  rotator_role_pattern = "serverlessrepo-${var.name_prefix}-*"
+  # The Serverless Application Repository also looks up this name when it creates the change set
+  rotator_sar_stack_name = "aws-serverless-repository-${local.rotator_name}"
+  # CloudFormation names the rotator role <stack>-<logical id>-<suffix> and truncates both parts to fit
+  # 64 characters (serverlessrepo-sandbox-de-SecretsManagerRDSPostgreS-<suffix> for a 24 character
+  # name_prefix), so the name is not predictable. The role is scoped by the tag the password-rotator
+  # submodule puts on the stack, which CloudFormation copies to the role.
+  rotator_role_pattern = "serverlessrepo-*"
+  rotator_tag_key      = "pgaurora:rotator"
   monitoring_role_name = "${var.name_prefix}-rds-monitoring"
   proxy_role_name      = "${var.name_prefix}-proxy"
 

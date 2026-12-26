@@ -93,7 +93,7 @@ No modules.
 | <a name="input_db_port"></a> [db\_port](#input\_db\_port) | Port the cluster listens on | `number` | `5432` | no |
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources | `bool` | `true` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | Retention of the rotation function's log group | `number` | `30` | no |
-| <a name="input_secretsmanager_egress_cidr_blocks"></a> [secretsmanager\_egress\_cidr\_blocks](#input\_secretsmanager\_egress\_cidr\_blocks) | Where the function reaches the Secrets Manager API on port 443. Null uses the VPC CIDR, for a Secrets Manager interface endpoint; set ["0.0.0.0/0"] when routing through NAT. | `list(string)` | `null` | no |
+| <a name="input_secretsmanager_egress_cidr_blocks"></a> [secretsmanager\_egress\_cidr\_blocks](#input\_secretsmanager\_egress\_cidr\_blocks) | Where the function reaches the Secrets Manager API on port 443. Null uses vpc\_cidr\_block, for a Secrets Manager interface endpoint (list every VPC CIDR when the endpoint sits in a secondary CIDR); set ["0.0.0.0/0"] when routing through NAT. | `list(string)` | `null` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags to apply to all resources | `map(string)` | `{}` | no |
 
 ## Outputs

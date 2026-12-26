@@ -10,7 +10,13 @@ mock_provider "aws" {
     defaults = { region = "us-east-1" }
   }
   mock_data "aws_vpc" {
-    defaults = { cidr_block = "10.0.0.0/16" }
+    defaults = {
+      cidr_block = "10.0.0.0/16"
+      cidr_block_associations = [
+        { association_id = "vpc-cidr-assoc-1", cidr_block = "10.0.0.0/16", state = "associated" },
+        { association_id = "vpc-cidr-assoc-2", cidr_block = "100.64.0.0/16", state = "associated" },
+      ]
+    }
   }
   mock_data "aws_rds_engine_version" {
     defaults = { version_actual = "17.4", parameter_group_family = "aurora-postgresql17" }

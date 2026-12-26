@@ -160,8 +160,7 @@ data "aws_iam_policy_document" "main" {
     resources = ["arn:${var.partition}:sns:${var.region}:${var.account_id}:${var.name_prefix}-alarms"]
   }
 
-  # Password-user secrets the module creates, and the RDS-managed master secret (rds!cluster-<id>),
-  # which RDS creates with the caller's permissions and the Data API setup reads
+  # Password-user secrets the module creates
   statement {
     sid    = "SecretManagement"
     effect = "Allow"
@@ -179,10 +178,39 @@ data "aws_iam_policy_document" "main" {
       "secretsmanager:UntagResource",
       "secretsmanager:UpdateSecret",
     ]
-    resources = [
-      "${local.secret_arn}:${var.name_prefix}/users/*",
-      "${local.secret_arn}:rds!cluster-*",
+    resources = ["${local.secret_arn}:${var.name_prefix}/users/*"]
+  }
+
+  # The RDS-managed master secret (rds!cluster-<id>), which RDS creates with the caller's permissions.
+  # Creation can only add a new secret; every other action needs the tag RDS sets to the cluster ARN.
+  statement {
+    sid       = "MasterSecretCreate"
+    effect    = "Allow"
+    actions   = ["secretsmanager:CreateSecret", "secretsmanager:TagResource"]
+    resources = ["${local.secret_arn}:rds!cluster-*"]
+  }
+
+  statement {
+    sid    = "MasterSecret"
+    effect = "Allow"
+    actions = [
+      "secretsmanager:CancelRotateSecret",
+      "secretsmanager:DeleteSecret",
+      "secretsmanager:DescribeSecret",
+      "secretsmanager:GetResourcePolicy",
+      "secretsmanager:GetSecretValue",
+      "secretsmanager:ListSecretVersionIds",
+      "secretsmanager:PutSecretValue",
+      "secretsmanager:RotateSecret",
+      "secretsmanager:UntagResource",
+      "secretsmanager:UpdateSecret",
     ]
+    resources = ["${local.secret_arn}:rds!cluster-*"]
+    condition {
+      test     = "StringEquals"
+      variable = "secretsmanager:ResourceTag/aws:rds:primaryDBClusterArn"
+      values   = ["${local.rds_arn}:cluster:${local.cluster_identifier}"]
+    }
   }
 
   # RotateSecret invokes the rotation function with the caller's permissions
@@ -336,6 +364,25 @@ data "aws_iam_policy_document" "database" {
     }
   }
 
+  # Describe calls are authorized against the db-proxy:* wildcard, not the proxy, so they cannot be
+  # tag-scoped; they are read-only
+  statement {
+    sid    = "RdsProxyDescribe"
+    effect = "Allow"
+    actions = [
+      "rds:DescribeDBProxies",
+      "rds:DescribeDBProxyEndpoints",
+      "rds:DescribeDBProxyTargetGroups",
+      "rds:DescribeDBProxyTargets",
+    ]
+    resources = [
+      "${local.rds_arn}:db-proxy:*",
+      "${local.rds_arn}:db-proxy-endpoint:*",
+      "${local.rds_arn}:target-group:*",
+    ]
+  }
+
+  # Existing proxy and endpoint ARNs carry AWS-generated IDs, so they are scoped by the Name tag
   statement {
     sid    = "RdsProxy"
     effect = "Allow"
@@ -343,22 +390,61 @@ data "aws_iam_policy_document" "database" {
       "rds:AddTagsToResource",
       "rds:CreateDBProxyEndpoint",
       "rds:DeleteDBProxy",
-      "rds:DeleteDBProxyEndpoint",
       "rds:DeregisterDBProxyTargets",
-      "rds:DescribeDBProxies",
-      "rds:DescribeDBProxyEndpoints",
-      "rds:DescribeDBProxyTargetGroups",
-      "rds:DescribeDBProxyTargets",
       "rds:ListTagsForResource",
       "rds:ModifyDBProxy",
-      "rds:ModifyDBProxyEndpoint",
       "rds:ModifyDBProxyTargetGroup",
       "rds:RegisterDBProxyTargets",
       "rds:RemoveTagsFromResource",
     ]
+    resources = ["${local.rds_arn}:db-proxy:*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Name"
+      values   = ["${var.name_prefix}-proxy"]
+    }
+  }
+
+  statement {
+    sid       = "RdsProxyEndpointCreate"
+    effect    = "Allow"
+    actions   = ["rds:AddTagsToResource", "rds:CreateDBProxyEndpoint"]
+    resources = ["${local.rds_arn}:db-proxy-endpoint:*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Name"
+      values   = ["${var.name_prefix}-proxy-ro"]
+    }
+  }
+
+  statement {
+    sid    = "RdsProxyEndpoint"
+    effect = "Allow"
+    actions = [
+      "rds:AddTagsToResource",
+      "rds:DeleteDBProxyEndpoint",
+      "rds:ListTagsForResource",
+      "rds:ModifyDBProxyEndpoint",
+      "rds:RemoveTagsFromResource",
+    ]
+    resources = ["${local.rds_arn}:db-proxy-endpoint:*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Name"
+      values   = ["${var.name_prefix}-proxy-ro"]
+    }
+  }
+
+  # Target groups are untagged; these actions also require the tag-scoped proxy above
+  statement {
+    sid    = "RdsProxyTargets"
+    effect = "Allow"
+    actions = [
+      "rds:DeregisterDBProxyTargets",
+      "rds:ModifyDBProxyTargetGroup",
+      "rds:RegisterDBProxyTargets",
+    ]
     resources = [
-      "${local.rds_arn}:db-proxy:*",
-      "${local.rds_arn}:db-proxy-endpoint:*",
       "${local.rds_arn}:target-group:*",
       "${local.rds_arn}:cluster:${local.cluster_identifier}",
       "${local.rds_arn}:db:${var.name_prefix}-*",
@@ -366,7 +452,7 @@ data "aws_iam_policy_document" "database" {
   }
 }
 
-# ---- network: security groups, IAM roles, password-rotator stack ----
+# ---- network: security groups, rotator ENI cleanup, password-rotator stack ----
 
 data "aws_iam_policy_document" "network" {
   #checkov:skip=CKV_AWS_356:ec2:Describe* and cloudformation:ListStacks have no resource-level support
@@ -457,108 +543,23 @@ data "aws_iam_policy_document" "network" {
     }
   }
 
-  # Lambda ENIs left behind by the rotation function block security group deletion
-  statement {
-    sid       = "Ec2RotatorEniCleanup"
-    effect    = "Allow"
-    actions   = ["ec2:DeleteNetworkInterface", "ec2:DetachNetworkInterface"]
-    resources = ["${local.ec2_arn}:network-interface/*"]
-  }
-
-  # Exact role names; never a name_prefix wildcard, which would match the cicdrole role itself.
-  # The rotator stack's role name is generated by CloudFormation from the stack name.
-  statement {
-    sid    = "IamRoles"
-    effect = "Allow"
-    actions = [
-      "iam:CreateRole",
-      "iam:DeleteRole",
-      "iam:DeleteRolePolicy",
-      "iam:GetRole",
-      "iam:GetRolePolicy",
-      "iam:ListAttachedRolePolicies",
-      "iam:ListInstanceProfilesForRole",
-      "iam:ListRolePolicies",
-      "iam:ListRoleTags",
-      "iam:PutRolePolicy",
-      "iam:TagRole",
-      "iam:UntagRole",
-      "iam:UpdateAssumeRolePolicy",
-      "iam:UpdateRole",
-      "iam:UpdateRoleDescription",
-    ]
-    resources = [
-      "${local.iam_arn}:role/${local.monitoring_role_name}",
-      "${local.iam_arn}:role/${local.proxy_role_name}",
-      "${local.iam_arn}:role/${local.rotator_role_pattern}",
-    ]
-  }
-
-  statement {
-    sid     = "IamRolePolicyAttachments"
-    effect  = "Allow"
-    actions = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
-    resources = [
-      "${local.iam_arn}:role/${local.monitoring_role_name}",
-      "${local.iam_arn}:role/${local.rotator_role_pattern}",
-    ]
-    condition {
-      test     = "ArnEquals"
-      variable = "iam:PolicyARN"
-      values   = local.attachable_policy_arns
+  # Lambda ENIs left behind by the rotation function block security group deletion; the provider
+  # removes them while deleting the group. Scoped to the cluster VPC, and omitted without one.
+  dynamic "statement" {
+    for_each = var.vpc_id != "" ? [var.vpc_id] : []
+    content {
+      sid       = "Ec2RotatorEniCleanup"
+      effect    = "Allow"
+      actions   = ["ec2:DeleteNetworkInterface", "ec2:DetachNetworkInterface"]
+      resources = ["${local.ec2_arn}:network-interface/*"]
+      condition {
+        test     = "ArnEquals"
+        variable = "ec2:Vpc"
+        values   = ["${local.ec2_arn}:vpc/${statement.value}"]
+      }
     }
   }
 
-  statement {
-    sid     = "IamPassRoleToRds"
-    effect  = "Allow"
-    actions = ["iam:PassRole"]
-    resources = [
-      "${local.iam_arn}:role/${local.monitoring_role_name}",
-      "${local.iam_arn}:role/${local.proxy_role_name}",
-    ]
-    condition {
-      test     = "StringEquals"
-      variable = "iam:PassedToService"
-      values   = ["monitoring.rds.amazonaws.com", "rds.amazonaws.com"]
-    }
-  }
-
-  statement {
-    sid       = "IamPassRoleToRotator"
-    effect    = "Allow"
-    actions   = ["iam:PassRole"]
-    resources = ["${local.iam_arn}:role/${local.rotator_role_pattern}"]
-    condition {
-      test     = "StringEquals"
-      variable = "iam:PassedToService"
-      values   = ["lambda.amazonaws.com"]
-    }
-  }
-
-  statement {
-    sid       = "IamRdsServiceLinkedRole"
-    effect    = "Allow"
-    actions   = ["iam:CreateServiceLinkedRole"]
-    resources = ["${local.iam_arn}:role/aws-service-role/rds.amazonaws.com/*"]
-    condition {
-      test     = "StringEquals"
-      variable = "iam:AWSServiceName"
-      values   = ["rds.amazonaws.com"]
-    }
-  }
-
-  statement {
-    sid    = "RotatorApplication"
-    effect = "Allow"
-    actions = [
-      "serverlessrepo:CreateCloudFormationChangeSet",
-      "serverlessrepo:CreateCloudFormationTemplate",
-      "serverlessrepo:GetApplication",
-      "serverlessrepo:GetCloudFormationTemplate",
-    ]
-    resources = [local.rotator_application_arn]
-  }
 
   statement {
     sid    = "RotatorStack"
@@ -576,6 +577,7 @@ data "aws_iam_policy_document" "network" {
     ]
     resources = [
       "arn:${var.partition}:cloudformation:${var.region}:${var.account_id}:stack/${local.rotator_stack_name}/*",
+      "arn:${var.partition}:cloudformation:${var.region}:${var.account_id}:stack/${local.rotator_sar_stack_name}/*",
       "arn:${var.partition}:cloudformation:${var.region}:aws:transform/Serverless-2016-10-31",
     ]
   }
@@ -607,6 +609,167 @@ data "aws_iam_policy_document" "network" {
       "lambda:UpdateFunctionConfiguration",
     ]
     resources = ["arn:${var.partition}:lambda:${var.region}:${var.account_id}:function:${local.rotator_name}"]
+  }
+}
+
+# ---- iam: roles the module creates (monitoring, proxy) and the rotator stack's role ----
+
+data "aws_iam_policy_document" "iam" {
+  count = var.enabled ? 1 : 0
+
+  # Exact role names; never a name_prefix wildcard, which would match the cicdrole role itself
+  statement {
+    sid    = "IamRoles"
+    effect = "Allow"
+    actions = [
+      "iam:CreateRole",
+      "iam:DeleteRole",
+      "iam:DeleteRolePolicy",
+      "iam:GetRole",
+      "iam:GetRolePolicy",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListInstanceProfilesForRole",
+      "iam:ListRolePolicies",
+      "iam:ListRoleTags",
+      "iam:PutRolePolicy",
+      "iam:TagRole",
+      "iam:UntagRole",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:UpdateRole",
+      "iam:UpdateRoleDescription",
+    ]
+    resources = [
+      "${local.iam_arn}:role/${local.monitoring_role_name}",
+      "${local.iam_arn}:role/${local.proxy_role_name}",
+    ]
+  }
+
+  # The rotator stack's role, created by CloudFormation with the caller's permissions: only roles
+  # carrying this module's rotator tag, or a create/tag request that sets it
+  statement {
+    sid       = "IamRotatorRoleCreate"
+    effect    = "Allow"
+    actions   = ["iam:CreateRole", "iam:TagRole"]
+    resources = ["${local.iam_arn}:role/${local.rotator_role_pattern}"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/${local.rotator_tag_key}"
+      values   = [local.rotator_name]
+    }
+  }
+
+  statement {
+    sid    = "IamRotatorRole"
+    effect = "Allow"
+    actions = [
+      "iam:DeleteRole",
+      "iam:DeleteRolePolicy",
+      "iam:GetRole",
+      "iam:GetRolePolicy",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListInstanceProfilesForRole",
+      "iam:ListRolePolicies",
+      "iam:ListRoleTags",
+      "iam:PutRolePolicy",
+      "iam:TagRole",
+      "iam:UntagRole",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:UpdateRole",
+      "iam:UpdateRoleDescription",
+    ]
+    resources = ["${local.iam_arn}:role/${local.rotator_role_pattern}"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/${local.rotator_tag_key}"
+      values   = [local.rotator_name]
+    }
+  }
+
+  statement {
+    sid       = "IamRolePolicyAttachments"
+    effect    = "Allow"
+    actions   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+    resources = ["${local.iam_arn}:role/${local.monitoring_role_name}"]
+    condition {
+      test     = "ArnEquals"
+      variable = "iam:PolicyARN"
+      values   = local.attachable_policy_arns
+    }
+  }
+
+  statement {
+    sid       = "IamRotatorRolePolicyAttachments"
+    effect    = "Allow"
+    actions   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+    resources = ["${local.iam_arn}:role/${local.rotator_role_pattern}"]
+    condition {
+      test     = "ArnEquals"
+      variable = "iam:PolicyARN"
+      values   = local.attachable_policy_arns
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/${local.rotator_tag_key}"
+      values   = [local.rotator_name]
+    }
+  }
+
+  statement {
+    sid     = "IamPassRoleToRds"
+    effect  = "Allow"
+    actions = ["iam:PassRole"]
+    resources = [
+      "${local.iam_arn}:role/${local.monitoring_role_name}",
+      "${local.iam_arn}:role/${local.proxy_role_name}",
+    ]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["monitoring.rds.amazonaws.com", "rds.amazonaws.com"]
+    }
+  }
+
+  # iam:PassRole does not evaluate resource tags. Passing is limited to Lambda, and to the rotator
+  # function when Lambda supplies the associated resource; the deployer can create no other function.
+  statement {
+    sid       = "IamPassRoleToRotator"
+    effect    = "Allow"
+    actions   = ["iam:PassRole"]
+    resources = ["${local.iam_arn}:role/${local.rotator_role_pattern}"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["lambda.amazonaws.com"]
+    }
+    condition {
+      test     = "ArnEqualsIfExists"
+      variable = "iam:AssociatedResourceArn"
+      values   = ["arn:${var.partition}:lambda:${var.region}:${var.account_id}:function:${local.rotator_name}"]
+    }
+  }
+
+  statement {
+    sid       = "IamRdsServiceLinkedRole"
+    effect    = "Allow"
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = ["${local.iam_arn}:role/aws-service-role/rds.amazonaws.com/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:AWSServiceName"
+      values   = ["rds.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid    = "RotatorApplication"
+    effect = "Allow"
+    actions = [
+      "serverlessrepo:CreateCloudFormationChangeSet",
+      "serverlessrepo:CreateCloudFormationTemplate",
+      "serverlessrepo:GetApplication",
+      "serverlessrepo:GetCloudFormationTemplate",
+    ]
+    resources = [local.rotator_application_arn]
   }
 }
 

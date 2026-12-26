@@ -70,18 +70,22 @@ resource "aws_secretsmanager_secret_version" "password_user_seed" {
 module "password_rotator" {
   source = "./modules/password-rotator"
 
-  enabled                           = var.enabled && local.has_password_users
-  name_prefix                       = local.name_prefix
-  subnet_ids                        = local.subnet_ids
-  vpc_id                            = local.vpc_id
-  vpc_cidr_block                    = var.enabled ? data.aws_vpc.database[0].cidr_block : ""
-  cluster_security_group_id         = var.enabled ? aws_security_group.cluster[0].id : ""
-  db_port                           = local.db_port
-  master_secret_arn                 = var.enabled ? aws_rds_cluster.main[0].master_user_secret[0].secret_arn : ""
-  kms_key_arn                       = local.kms_key_id
-  secretsmanager_egress_cidr_blocks = var.users_config.secretsmanager_egress_cidr_blocks
-  log_retention_days                = local.effective_log_retention_days
-  tags                              = local.common_tags
+  enabled                   = var.enabled && local.has_password_users
+  name_prefix               = local.name_prefix
+  subnet_ids                = local.subnet_ids
+  vpc_id                    = local.vpc_id
+  vpc_cidr_block            = var.enabled ? data.aws_vpc.database[0].cidr_block : ""
+  cluster_security_group_id = var.enabled ? aws_security_group.cluster[0].id : ""
+  db_port                   = local.db_port
+  master_secret_arn         = var.enabled ? aws_rds_cluster.main[0].master_user_secret[0].secret_arn : ""
+  kms_key_arn               = local.kms_key_id
+  # Every IPv4 CIDR of the VPC: an interface endpoint can sit in subnets of a secondary CIDR
+  secretsmanager_egress_cidr_blocks = coalesce(
+    var.users_config.secretsmanager_egress_cidr_blocks,
+    var.enabled ? sort([for a in data.aws_vpc.database[0].cidr_block_associations : a.cidr_block]) : [],
+  )
+  log_retention_days = local.effective_log_retention_days
+  tags               = local.common_tags
 }
 
 resource "aws_vpc_security_group_ingress_rule" "from_password_rotator" {

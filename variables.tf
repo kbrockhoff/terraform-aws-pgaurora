@@ -223,7 +223,8 @@ variable "users_config" {
     - human_users: map of user name to access (default "read_only") and schemas, IAM login only.
     - password_rotation_days: rotation schedule for password users.
     - secretsmanager_egress_cidr_blocks: where the rotator reaches the Secrets Manager API on 443.
-      Null uses the VPC CIDR (for a Secrets Manager interface endpoint).
+      Null uses every IPv4 CIDR associated with the VPC (for a Secrets Manager interface endpoint,
+      whose security group must also admit the database subnets on 443).
   EOT
   type = object({
     app_users = optional(map(object({

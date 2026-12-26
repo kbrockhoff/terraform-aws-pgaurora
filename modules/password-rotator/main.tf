@@ -82,7 +82,11 @@ resource "aws_serverlessapplicationrepository_cloudformation_stack" "rotator" {
     masterSecretKmsKeyArn = var.kms_key_arn
   }
 
-  tags = var.tags
+  # CloudFormation copies stack tags to the role it generates. The deployer policy scopes the
+  # rotator role by this tag, because the generated role name is truncated and unpredictable.
+  tags = merge(var.tags, {
+    "pgaurora:rotator" = local.function_name
+  })
 
   depends_on = [
     aws_cloudwatch_log_group.rotator,

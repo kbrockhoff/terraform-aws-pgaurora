@@ -51,7 +51,7 @@ variable "kms_key_arn" {
 }
 
 variable "secretsmanager_egress_cidr_blocks" {
-  description = "Where the function reaches the Secrets Manager API on port 443. Null uses the VPC CIDR, for a Secrets Manager interface endpoint; set [\"0.0.0.0/0\"] when routing through NAT."
+  description = "Where the function reaches the Secrets Manager API on port 443. Null uses vpc_cidr_block, for a Secrets Manager interface endpoint (list every VPC CIDR when the endpoint sits in a secondary CIDR); set [\"0.0.0.0/0\"] when routing through NAT."
   type        = list(string)
   default     = null
 }
