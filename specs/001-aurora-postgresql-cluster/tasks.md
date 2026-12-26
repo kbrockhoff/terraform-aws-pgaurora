@@ -381,7 +381,7 @@ planned.
     `GetApplication`; `cloudformation:*Stack*` and `*ChangeSet*` on `serverlessrepo-${name_prefix}*`; and the
     Lambda and IAM actions the application template creates
   - **Pricing**: `pricing:GetProducts`
-- [ ] T033 [P] Update `modules/cost-estimation/variables.tf`, `main.tf`, `locals.tf` and `outputs.tf`
+- [X] T033 [P] Update `modules/cost-estimation/variables.tf`, `main.tf`, `locals.tf` and `outputs.tf`
   (FR-030), adding `aws_pricing_product` lookups and inputs for:
   - Aurora PostgreSQL provisioned instance hours by class
   - Serverless v2 ACU-hours (Standard and I/O-Optimized)
@@ -396,7 +396,7 @@ planned.
 
   The output is an itemized breakdown. Validate every pricing filter in at least `us-east-1`, `us-west-2` and
   `eu-west-1`, using the `generate-cost-estimation-module` skill workflow.
-- [ ] T034 Update `cost-estimation.tf` to pass the instance class and count, compute model, ACU range,
+- [X] T034 Update `cost-estimation.tf` to pass the instance class and count, compute model, ACU range,
   `io_optimized`, the expected storage and I/O inputs (new optional `cost_estimation_config` fields),
   password-secret count, rotator presence, and the proxy flag and sizing into `module "pricing"`
 

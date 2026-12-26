@@ -406,11 +406,46 @@ variable "alarms_config" {
 # ----
 
 variable "cost_estimation_config" {
-  description = "Configuration object for monthly cost estimation"
+  description = <<-EOT
+    Configuration object for monthly cost estimation. Usage the configuration does not determine
+    is set by these assumptions:
+    - expected_storage_gb: average cluster storage in GB.
+    - expected_io_requests_per_month: storage I/O requests, billed only with Aurora Standard.
+    - backup_daily_change_ratio: share of storage changed per day; backups beyond the free
+      allowance (100% of storage) are estimated as storage x ratio x (retention days - 1).
+    - serverless_average_acu: average ACUs per Serverless v2 instance. Null uses the minimum
+      capacity, or 0.5 ACU when the minimum is 0.
+    - serverless_active_hours: hours per month Serverless v2 instances run. Null uses 730, or
+      160 when the cluster can pause (minimum capacity 0).
+    - log_ingestion_gb: CloudWatch Logs ingestion per month (PostgreSQL logs and Enhanced
+      Monitoring).
+    - rds_proxy_enabled: include an RDS Proxy from the proxy submodule in front of the cluster.
+  EOT
   type = object({
-    enabled = bool
+    enabled                        = bool
+    expected_storage_gb            = optional(number, 20)
+    expected_io_requests_per_month = optional(number, 10000000)
+    backup_daily_change_ratio      = optional(number, 0.05)
+    serverless_average_acu         = optional(number)
+    serverless_active_hours        = optional(number)
+    log_ingestion_gb               = optional(number, 1)
+    rds_proxy_enabled              = optional(bool, false)
   })
   default = {
     enabled = true
+  }
+
+  validation {
+    condition = (
+      var.cost_estimation_config.expected_storage_gb >= 0 &&
+      var.cost_estimation_config.expected_io_requests_per_month >= 0 &&
+      var.cost_estimation_config.backup_daily_change_ratio >= 0 &&
+      var.cost_estimation_config.backup_daily_change_ratio <= 1 &&
+      coalesce(var.cost_estimation_config.serverless_average_acu, 0) >= 0 &&
+      coalesce(var.cost_estimation_config.serverless_active_hours, 0) >= 0 &&
+      coalesce(var.cost_estimation_config.serverless_active_hours, 0) <= 744 &&
+      var.cost_estimation_config.log_ingestion_gb >= 0
+    )
+    error_message = "Cost estimation assumptions must be zero or positive, backup_daily_change_ratio at most 1, and serverless_active_hours at most 744."
   }
 }

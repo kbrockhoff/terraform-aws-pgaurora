@@ -509,6 +509,14 @@ Recorded during `/iac.implement`.
   so the deployer allows attaching `AmazonRDSReadOnlyAccess` and matches the role as
   `serverlessrepo-<name_prefix>-*`.
 
+- **T033, Aurora pricing lookups**: `aws_pricing_product` supports only exact-match filters. Aurora Standard
+  and I/O-Optimized products differ only by `usagetype`, which carries a region prefix outside us-east-1, and
+  the Standard Serverless v2 product has no other unique attribute. The submodule reads the prefix from the
+  Aurora Standard storage product, which is unique without it, and builds the other Aurora usagetypes from
+  it, so there is no region map. Every lookup was validated in all 35 commercial and GovCloud regions on
+  2026-12-26. Gaps: db.r8g and db.r7g.xlarge/2xlarge are not sold in 8 regions, and RDS Proxy is not
+  offered in ap-east-2; lookups run only when their quantity is above zero.
+
 ### Deviations found during implementation
 
 - **Password seed generator**: `ephemeral "random_password"` from `hashicorp/random >= 3.7` replaces
