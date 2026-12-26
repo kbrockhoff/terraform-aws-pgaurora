@@ -199,6 +199,9 @@ Paths shown below are examples - adjust based on structure defined in plan.md
 - [ ] TXXX [P] Run cost estimation (Infracost) for all environments
 - [ ] TXXX [P] Add outputs for key infrastructure values in iac/outputs.tf
 - [ ] TXXX [P] Add resource tags for cost tracking and management
+- [ ] TXXX [P] Update CI/CD deployer least-privilege permissions for new or changed resources in modules/deployer/ (if the project has a deployer submodule)
+- [ ] TXXX [P] Update cost estimation for new or resized billable resources in modules/cost-estimation/ (if the project has a cost-estimation submodule)
+- [ ] TXXX [P] Regenerate reference docs with terraform-docs
 - [ ] TXXX [P] Generate architecture diagram from Terraform code
 - [ ] TXXX Document infrastructure in iac/README.md
 - [ ] TXXX Create deployment runbook in docs/deployment.md

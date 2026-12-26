@@ -1,0 +1,20 @@
+# Files excluded when the module is uploaded to a Terraform registry or remote run
+.git/
+.github/
+.beads/
+.claude/
+.specify/
+.agents/
+specs/
+test/
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.DS_Store

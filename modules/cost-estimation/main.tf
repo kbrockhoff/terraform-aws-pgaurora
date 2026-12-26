@@ -6,8 +6,253 @@
 # new filters against the Pricing API in every supported region before adding them.
 # ----
 
-data "aws_pricing_product" "kms_keys" {
+# ----
+# Aurora PostgreSQL
+#
+# Standard and I/O-Optimized products differ only by usagetype, and usagetype carries a region
+# prefix outside us-east-1 ("EU-", "USW2-", ...). The Aurora Standard storage product is unique
+# without it, so its usagetype supplies the prefix for the other Aurora lookups instead of a
+# region map. The prefix is "" in us-east-1.
+# ----
+
+data "aws_pricing_product" "aurora_usage_prefix" {
   count = local.pricing_enabled ? 1 : 0
+
+  service_code = "AmazonRDS"
+
+  filters {
+    field = "databaseEngine"
+    value = "Aurora PostgreSQL"
+  }
+
+  filters {
+    field = "productFamily"
+    value = "Database Storage"
+  }
+
+  filters {
+    field = "volumeType"
+    value = "General Purpose-Aurora"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Provisioned instance hours for one class, Standard or I/O-Optimized
+data "aws_pricing_product" "aurora_instance_hours" {
+  count = local.pricing_enabled && var.aurora_instance_hours > 0 ? 1 : 0
+
+  service_code = "AmazonRDS"
+
+  filters {
+    field = "databaseEngine"
+    value = "Aurora PostgreSQL"
+  }
+
+  filters {
+    field = "usagetype"
+    value = "${local.aurora_usage_prefix}${var.aurora_io_optimized ? "InstanceUsageIOOptimized" : "InstanceUsage"}:${var.aurora_instance_class}"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Serverless v2 capacity (ACU-hours)
+data "aws_pricing_product" "aurora_serverless_acu_hours" {
+  count = local.pricing_enabled && var.aurora_serverless_acu_hours > 0 ? 1 : 0
+
+  service_code = "AmazonRDS"
+
+  filters {
+    field = "databaseEngine"
+    value = "Aurora PostgreSQL"
+  }
+
+  filters {
+    field = "usagetype"
+    value = "${local.aurora_usage_prefix}Aurora:${var.aurora_io_optimized ? "ServerlessV2IOOptimizedUsage" : "ServerlessV2Usage"}"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Cluster storage (GB-month)
+data "aws_pricing_product" "aurora_storage" {
+  count = local.pricing_enabled && var.aurora_storage_gb > 0 ? 1 : 0
+
+  service_code = "AmazonRDS"
+
+  filters {
+    field = "databaseEngine"
+    value = "Aurora PostgreSQL"
+  }
+
+  filters {
+    field = "usagetype"
+    value = "${local.aurora_usage_prefix}Aurora:${var.aurora_io_optimized ? "IO-OptimizedStorageUsage" : "StorageUsage"}"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Storage I/O requests, billed only with Aurora Standard
+data "aws_pricing_product" "aurora_io_requests" {
+  count = local.pricing_enabled && local.aurora_io_requests > 0 ? 1 : 0
+
+  service_code = "AmazonRDS"
+
+  filters {
+    field = "databaseEngine"
+    value = "Aurora PostgreSQL"
+  }
+
+  filters {
+    field = "usagetype"
+    value = "${local.aurora_usage_prefix}Aurora:StorageIOUsage"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Backup storage beyond the free allowance (GB-month)
+data "aws_pricing_product" "aurora_backup_storage" {
+  count = local.pricing_enabled && var.aurora_backup_storage_gb > 0 ? 1 : 0
+
+  service_code = "AmazonRDS"
+
+  filters {
+    field = "databaseEngine"
+    value = "Aurora PostgreSQL"
+  }
+
+  filters {
+    field = "usagetype"
+    value = "${local.aurora_usage_prefix}Aurora:BackupUsage"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# RDS Proxy: per vCPU-hour of provisioned instances, or per ACU-hour for Serverless v2.
+# RDS Proxy is not offered in every region, so this lookup runs only when a proxy is assumed.
+data "aws_pricing_product" "rds_proxy_capacity" {
+  count = local.pricing_enabled && var.rds_proxy_monthly_hours > 0 ? 1 : 0
+
+  service_code = "AmazonRDS"
+
+  filters {
+    field = "databaseEngine"
+    value = "Aurora PostgreSQL"
+  }
+
+  filters {
+    field = "productFamily"
+    value = "RDSProxy"
+  }
+
+  filters {
+    field = local.rds_proxy_serverless ? "acu" : "vcpu"
+    value = "1"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# ----
+# Secrets and rotation
+# ----
+
+data "aws_pricing_product" "secretsmanager_secrets" {
+  count = local.pricing_enabled && var.secretsmanager_secret_count > 0 ? 1 : 0
+
+  service_code = "AWSSecretsManager"
+
+  filters {
+    field = "productFamily"
+    value = "Secret"
+  }
+
+  filters {
+    field = "group"
+    value = "AWSSecretsManager-Secret"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+data "aws_pricing_product" "lambda_requests" {
+  count = local.pricing_enabled && var.lambda_requests > 0 ? 1 : 0
+
+  service_code = "AWSLambda"
+
+  filters {
+    field = "productFamily"
+    value = "Serverless"
+  }
+
+  filters {
+    field = "group"
+    value = "AWS-Lambda-Requests"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# x86_64 duration, the architecture of the rotation application
+data "aws_pricing_product" "lambda_duration" {
+  count = local.pricing_enabled && var.lambda_duration_gb_seconds > 0 ? 1 : 0
+
+  service_code = "AWSLambda"
+
+  filters {
+    field = "productFamily"
+    value = "Serverless"
+  }
+
+  filters {
+    field = "group"
+    value = "AWS-Lambda-Duration"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# ----
+# Encryption, logs and alarms
+# ----
+
+data "aws_pricing_product" "kms_keys" {
+  count = local.pricing_enabled && var.kms_key_count > 0 ? 1 : 0
 
   service_code = "AWSKMS"
 
@@ -22,20 +267,30 @@ data "aws_pricing_product" "kms_keys" {
   }
 }
 
-# Custom metrics (CW:MetricMonitorUsage), not Container Insights metric storage
-data "aws_pricing_product" "cloudwatch_metrics" {
-  count = local.pricing_enabled ? 1 : 0
+# Standard log class ingestion (not vended, Infrequent Access or OpenTelemetry logs)
+data "aws_pricing_product" "cloudwatch_log_ingestion" {
+  count = local.pricing_enabled && var.cloudwatch_log_ingestion_gb > 0 ? 1 : 0
 
   service_code = "AmazonCloudWatch"
 
   filters {
     field = "productFamily"
-    value = "Metric"
+    value = "Data Payload"
   }
 
   filters {
     field = "group"
-    value = "Metric"
+    value = "Ingested Logs"
+  }
+
+  filters {
+    field = "groupDescription"
+    value = "Existing system, application, and custom log files"
+  }
+
+  filters {
+    field = "version"
+    value = "Current"
   }
 
   filters {
@@ -46,7 +301,7 @@ data "aws_pricing_product" "cloudwatch_metrics" {
 
 # Standard resolution metric alarms
 data "aws_pricing_product" "cloudwatch_alarms" {
-  count = local.pricing_enabled ? 1 : 0
+  count = local.pricing_enabled && var.cloudwatch_alarm_count > 0 ? 1 : 0
 
   service_code = "AmazonCloudWatch"
 
@@ -72,7 +327,7 @@ data "aws_pricing_product" "cloudwatch_alarms" {
 }
 
 data "aws_pricing_product" "sns_requests" {
-  count = local.pricing_enabled ? 1 : 0
+  count = local.pricing_enabled && var.sns_requests > 0 ? 1 : 0
 
   service_code = "AmazonSNS"
 

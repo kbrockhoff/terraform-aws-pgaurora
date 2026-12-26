@@ -50,6 +50,17 @@ jobs:
                 --quiet
       continue-on-error: false
 
+    # Code scanning ignores SARIF suppressions, so findings skipped inline with a documented
+    # #checkov:skip reason would still open alerts. Keep only unsuppressed results; uploading an
+    # empty result set closes alerts for findings that are now suppressed.
+    - name: Drop suppressed Checkov findings
+      if: always() && matrix.terraform_version == 'latest' && hashFiles('checkov-report.sarif') != ''
+      run: |
+        jq '.runs |= map(.results |= map(select((.suppressions // []) | length == 0)))' \
+          checkov-report.sarif > checkov-report.filtered.sarif
+        mv checkov-report.filtered.sarif checkov-report.sarif
+        echo "Unsuppressed Checkov findings: $(jq '[.runs[].results[]] | length' checkov-report.sarif)"
+
     # always() so findings are published even when the scan fails; skip if the scan never ran
     - name: Upload Checkov SARIF results
       if: always() && matrix.terraform_version == 'latest' && hashFiles('checkov-report.sarif') != ''
@@ -58,24 +69,29 @@ jobs:
         sarif_file: checkov-report.sarif
         category: checkov
 
-    # Uncomment in actual module; fails here on the template placeholders
-    # - name: Setup TFLint
-    #   uses: terraform-linters/setup-tflint@v6
-    #   with:
-    #     tflint_version: v0.64.0
+    - name: Setup TFLint
+      uses: terraform-linters/setup-tflint@v6
+      with:
+        tflint_version: v0.64.0
 
-    # - name: Show TFLint version
-    #   run: tflint --version
+    - name: Show TFLint version
+      run: tflint --version
 
-    # - name: Init TFLint
-    #   run: tflint --init
-    #   env:
-    #     # Avoid GitHub API rate limits when downloading the AWS ruleset plugin
-    #     GITHUB_TOKEN: ${{ github.token }}
+    - name: Init TFLint
+      run: tflint --init
+      env:
+        # Avoid GitHub API rate limits when downloading the AWS ruleset plugin
+        GITHUB_TOKEN: ${{ github.token }}
 
-    # # Matches `make lint`
-    # - name: Run TFLint
-    #   run: tflint --recursive -f compact
+    # Matches `make lint`
+    - name: Run TFLint
+      run: tflint --recursive -f compact
+
+    # Mock-provider tests in tests/ need no AWS credentials; matches `make test-unit`
+    - name: Terraform Test (mock providers)
+      run: |
+        terraform init -backend=false
+        terraform test
 
     # Root module validation skipped - requires provider configuration
     # Root module is designed to be used as a module with providers passed in

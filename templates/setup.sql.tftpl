@@ -1,0 +1,79 @@
+%{ for s in schemas ~}
+CREATE SCHEMA IF NOT EXISTS "${s}";
+--;;
+%{ endfor ~}
+%{ for e in extensions ~}
+CREATE EXTENSION IF NOT EXISTS "${e.name}"%{ if e.schema != null } WITH SCHEMA "${e.schema}"%{ endif }%{ if e.version != null } VERSION '${e.version}'%{ endif };
+--;;
+%{ endfor ~}
+%{ if audit_logging ~}
+DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'rds_pgaudit') THEN CREATE ROLE rds_pgaudit NOLOGIN; END IF; END $$;
+--;;
+%{ endif ~}
+%{ for r in roles ~}
+DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${r.name}') THEN CREATE ROLE "${r.name}" LOGIN%{ if r.member_of != null } IN ROLE "${r.member_of}"%{ endif }; END IF; END $$;
+--;;
+%{ endfor ~}
+%{ for u in iam_roles ~}
+GRANT rds_iam TO "${u}";
+--;;
+%{ endfor ~}
+%{ for u in password_roles ~}
+REVOKE rds_iam FROM "${u}";
+--;;
+%{ endfor ~}
+%{ for u in owner_roles ~}
+GRANT "${u}" TO "${master_username}";
+--;;
+%{ endfor ~}
+%{ for u in grant_users ~}
+GRANT CONNECT, TEMPORARY ON DATABASE "${database}" TO "${u}";
+--;;
+%{ endfor ~}
+%{ for g in grants ~}
+%{ if g.access == "read_write" ~}
+GRANT USAGE, CREATE ON SCHEMA "${g.schema}" TO "${g.user}";
+--;;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA "${g.schema}" TO "${g.user}";
+--;;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA "${g.schema}" TO "${g.user}";
+--;;
+GRANT ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA "${g.schema}" TO "${g.user}";
+--;;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${g.creators} IN SCHEMA "${g.schema}" GRANT ALL PRIVILEGES ON TABLES TO "${g.user}";
+--;;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${g.creators} IN SCHEMA "${g.schema}" GRANT ALL PRIVILEGES ON SEQUENCES TO "${g.user}";
+--;;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${g.creators} IN SCHEMA "${g.schema}" GRANT ALL PRIVILEGES ON FUNCTIONS TO "${g.user}";
+--;;
+%{ else ~}
+REVOKE CREATE ON SCHEMA "${g.schema}" FROM "${g.user}";
+--;;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER%{ if engine_major_version >= 17 }, MAINTAIN%{ endif } ON ALL TABLES IN SCHEMA "${g.schema}" FROM "${g.user}";
+--;;
+REVOKE USAGE, UPDATE ON ALL SEQUENCES IN SCHEMA "${g.schema}" FROM "${g.user}";
+--;;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${g.creators} IN SCHEMA "${g.schema}" REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER%{ if engine_major_version >= 17 }, MAINTAIN%{ endif } ON TABLES FROM "${g.user}";
+--;;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${g.creators} IN SCHEMA "${g.schema}" REVOKE USAGE, UPDATE ON SEQUENCES FROM "${g.user}";
+--;;
+GRANT USAGE ON SCHEMA "${g.schema}" TO "${g.user}";
+--;;
+GRANT SELECT ON ALL TABLES IN SCHEMA "${g.schema}" TO "${g.user}";
+--;;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA "${g.schema}" TO "${g.user}";
+--;;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA "${g.schema}" TO "${g.user}";
+--;;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${g.creators} IN SCHEMA "${g.schema}" GRANT SELECT ON TABLES TO "${g.user}";
+--;;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${g.creators} IN SCHEMA "${g.schema}" GRANT SELECT ON SEQUENCES TO "${g.user}";
+--;;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${g.creators} IN SCHEMA "${g.schema}" GRANT EXECUTE ON FUNCTIONS TO "${g.user}";
+--;;
+%{ endif ~}
+%{ endfor ~}
+%{ for stmt in additional_statements ~}
+${stmt}
+--;;
+%{ endfor ~}

@@ -27,10 +27,56 @@ module "deployer" {
   partition     = data.aws_partition.current.partition
   region        = data.aws_region.current.region
   account_id    = data.aws_caller_identity.current.account_id
+  vpc_id        = "vpc-0123456789abcdef0" # VPC the cluster is deployed into
 }
 ```
 
 Leave `iam_role_name` empty to only create the policies and attach `policy_arns` elsewhere.
+
+## Policies
+
+| Key | Covers |
+|-----|--------|
+| `main` | Caller identity, pricing, the module KMS key and alias, log groups, alarms, the alarm topic, password-user secrets and this cluster's RDS-managed master secret |
+| `database` | Cluster, instances, parameter and subnet groups, event subscriptions, snapshot restore, the Data API and the RDS Proxy submodule |
+| `network` | Security groups and rules, the monitoring, proxy and rotator IAM roles, and the password-rotator CloudFormation stack and Lambda function |
+
+## Scope notes
+
+- **Cluster and instances**: the cluster identifier is `name_prefix`. Instances, parameter groups, event
+  subscriptions and alarms are `${name_prefix}-*`.
+- **Snapshot restore** reads source snapshots of any name in the region, including snapshots shared from
+  other accounts (`cluster-snapshot:*` with any account).
+- **The RDS Proxy and its endpoint** have AWS-generated IDs, so they are scoped by their `Name` tags
+  (`${name_prefix}-proxy`, `${name_prefix}-proxy-ro`): as a request tag on create, as a resource tag
+  afterwards. The untagged default target group is scoped to the account and region; its actions also
+  require the tag-scoped proxy.
+- **Security groups** are created and changed only when their `Name` tag starts with `${name_prefix}-`.
+  Security group rules have generated IDs and no `Name` tag, so rule actions are scoped to the account and
+  region.
+- **IAM roles** use exact names (`${name_prefix}-rds-monitoring`, `${name_prefix}-proxy`). CloudFormation
+  names the rotator stack's role and truncates it unpredictably
+  (`serverlessrepo-sandbox-de-SecretsManagerRDSPostgreS-<suffix>` for a 24 character prefix), so the
+  rotator role actions apply to `serverlessrepo-*` roles only with the `pgaurora:rotator =
+  ${name_prefix}-pwrotator` tag, which the password-rotator submodule puts on the stack and CloudFormation
+  copies to the role. `iam:PassRole` does not evaluate resource tags, so passing a `serverlessrepo-*` role
+  is limited to Lambda and the rotator function.
+- **The pipeline can change the policies of the roles it manages** (`iam:PutRolePolicy`,
+  `iam:UpdateAssumeRolePolicy`). No permissions boundary is enforced yet.
+- **Rotator network interfaces**: the provider deletes the rotation function's lingering Lambda network
+  interfaces when it deletes the rotator security group. Delete and detach are limited to `vpc_id`; with
+  `vpc_id` empty they are not granted, and CloudFormation's own cleanup of the function's interfaces
+  must finish before the security group is deleted (it did in the live test).
+- **Rotator stack**: CloudFormation deploys the Serverless Application Repository application with the
+  pipeline's permissions, so the pipeline needs the Lambda, IAM and `s3:GetObject` (on the repository's
+  `awsserverlessrepo-changesets*` staging buckets) actions the application template uses.
+- **The Data API** (`rds-data:ExecuteStatement`) is allowed on this cluster only. It runs the initial SQL
+  setup with the master secret. The pipeline can create `rds!cluster-*` secrets (RDS does this with the
+  caller's permissions), but can read or change only the one whose `aws:rds:primaryDBClusterArn` tag is
+  this cluster.
+
+These policies were verified with a live apply and destroy as the deployer role, covering the root module
+(password user, rotator, Data API setup) and the proxy submodule with a reader endpoint.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
@@ -38,13 +84,13 @@ Leave `iam_role_name` empty to only create the policies and attach `policy_arns`
 | Name | Version |
 | ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.11 |
-| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 5.0 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.50, < 7.0 |
 
 ## Providers
 
 | Name | Version |
 | ---- | ------- |
-| <a name="provider_aws"></a> [aws](#provider\_aws) | 6.69.1 |
+| <a name="provider_aws"></a> [aws](#provider\_aws) | 6.75.0 |
 
 ## Modules
 
@@ -68,6 +114,7 @@ No modules.
 | <a name="input_iam_role_name"></a> [iam\_role\_name](#input\_iam\_role\_name) | Name of an existing IAM role to attach the policies to, typically the role\_name output of terraform-aws-cicdrole. Leave empty to only create the policies. | `string` | `""` | no |
 | <a name="input_partition"></a> [partition](#input\_partition) | AWS partition | `string` | `"aws"` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags/labels to apply to all resources. | `map(string)` | `{}` | no |
+| <a name="input_vpc_id"></a> [vpc\_id](#input\_vpc\_id) | ID of the VPC the parent module deploys the cluster into. Allows deleting the password rotator's lingering Lambda network interfaces in that VPC only; empty grants no network interface deletion. | `string` | `""` | no |
 
 ## Outputs
 

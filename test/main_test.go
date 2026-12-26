@@ -32,11 +32,7 @@ func getBaseTerraformOptions(terraformDir string) *terraform.Options {
 			"RequestLimitExceeded":                               "AWS throttling",
 			"ServiceUnavailableException":                        "AWS service temporarily unavailable",
 			"InternalServerError":                                "AWS internal error",
-			"InvalidParameterException":                          "AWS parameter validation error",
-			"ValidationException":                                "AWS validation error",
-			"UnauthorizedOperation":                              "AWS authorization error",
 			"InvalidUserID.NotFound":                             "AWS user/role not found",
-			"AccessDenied":                                       "AWS access denied",
 			"Throttling":                                         "AWS throttling",
 			"RequestTimeout":                                     "AWS request timeout",
 			"PendingVerification":                                "AWS account verification pending",
@@ -62,12 +58,10 @@ func getBaseTerraformOptions(terraformDir string) *terraform.Options {
 			"InvalidAMIID.Malformed":                             "AWS AMI ID malformed",
 			"InvalidLaunchTemplateName.NotFound":                 "AWS launch template not found",
 			"InvalidAutoScalingGroupName":                        "AWS ASG name invalid",
-			"ValidationError":                                    "AWS validation error",
 			"AlreadyExistsException":                             "AWS resource already exists",
 			"ResourceNotFoundException":                          "AWS resource not found",
 			"ResourceInUseException":                             "AWS resource in use",
 			"InvalidRequestException":                            "AWS invalid request",
-			"MalformedPolicyDocumentException":                   "AWS policy document malformed",
 			"EntityAlreadyExistsException":                       "AWS IAM entity already exists",
 			"NoSuchEntityException":                              "AWS IAM entity not found",
 			"DeleteConflictException":                            "AWS delete conflict",
@@ -76,7 +70,6 @@ func getBaseTerraformOptions(terraformDir string) *terraform.Options {
 			"UnmodifiableEntityException":                        "AWS entity unmodifiable",
 			"ServiceFailureException":                            "AWS service failure",
 			"ConcurrentModificationException":                    "AWS concurrent modification",
-			"InvalidInputException":                              "AWS invalid input",
 			"KeyUsageNotPermittedException":                      "AWS KMS key usage not permitted",
 			"KMSInvalidStateException":                           "AWS KMS invalid state",
 			"NotFoundException":                                  "AWS KMS key not found",
@@ -86,6 +79,18 @@ func getBaseTerraformOptions(terraformDir string) *terraform.Options {
 		},
 		MaxRetries: 3,
 	}
+}
+
+// planExample runs init and plan only (no apply, so nothing is created and nothing needs destroying)
+// against an example directory with a unique name prefix, and returns the plan output.
+// Plans need read-only AWS credentials for the module's data sources (subnets, engine versions, pricing).
+func planExample(t *testing.T, exampleDir string, prefix string, vars map[string]interface{}) string {
+	options := getBaseTerraformOptions("../examples/" + exampleDir)
+	options.Vars = map[string]interface{}{"name_prefix": generateTestNamePrefix(prefix)}
+	for k, v := range vars {
+		options.Vars[k] = v
+	}
+	return terraform.InitAndPlan(t, options)
 }
 
 // generateTestNamePrefix generates a unique test name prefix with consistent length

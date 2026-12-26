@@ -46,3 +46,14 @@ variable "account_id" {
     error_message = "The account_id value must be a 12 digit AWS account ID."
   }
 }
+
+variable "vpc_id" {
+  description = "ID of the VPC the parent module deploys the cluster into. Allows deleting the password rotator's lingering Lambda network interfaces in that VPC only; empty grants no network interface deletion."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.vpc_id == "" || can(regex("^vpc-[0-9a-f]{8,17}$", var.vpc_id))
+    error_message = "vpc_id must be empty or a VPC ID (vpc-...)."
+  }
+}

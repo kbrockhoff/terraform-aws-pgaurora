@@ -3,79 +3,44 @@ package test
 import (
 	"testing"
 
-	"github.com/gruntwork-io/terratest/modules/terraform"
 	"github.com/stretchr/testify/assert"
 )
 
+// Production with users, extensions, audit logging and alarms
 func TestTerraformCompleteExample(t *testing.T) {
 	t.Parallel()
-	expectedName := generateTestNamePrefix("comp")
 
-	terraformOptions := &terraform.Options{
-		// The path to where our Terraform code is located
-		TerraformDir: "../examples/complete",
+	plan := planExample(t, "complete", "comp", nil)
 
-		// Variables to pass to our Terraform code using -var options
-		Vars: map[string]interface{}{
-			"name_prefix":      expectedName,
-			"environment_type": "None",
-		},
+	assert.Contains(t, plan, `module.main.aws_rds_cluster_instance.main["01"] will be created`)
+	assert.Contains(t, plan, `module.main.aws_rds_cluster_instance.main["02"] will be created`)
+	assert.NotContains(t, plan, `module.main.aws_rds_cluster_instance.main["03"]`)
+	assert.Regexp(t, `storage_type\s+= "aurora\-iopt1"`, plan)
+	assert.Regexp(t, `deletion_protection\s+= true`, plan)
 
-		// Environment variables to set when running Terraform
-		EnvVars: map[string]string{},
-	}
+	assert.Contains(t, plan, `module.main.aws_cloudwatch_metric_alarm.cpu["01"] will be created`)
+	assert.Contains(t, plan, "module.main.aws_cloudwatch_metric_alarm.replica_lag[0] will be created")
+	assert.Contains(t, plan, "module.main.aws_db_event_subscription.cluster[0] will be created")
+	assert.Contains(t, plan, "module.main.aws_db_event_subscription.instances[0] will be created")
+	assert.Contains(t, plan, "module.main.aws_sns_topic.alarms[0] will be created")
 
-	// At the end of the test, run `terraform destroy` to clean up any resources that were created
-	defer terraform.Destroy(t, terraformOptions)
+	assert.Contains(t, plan, "module.main.terraform_data.setup[0] will be created")
+	assert.Contains(t, plan, "module.main.module.password_rotator.aws_serverlessapplicationrepository_cloudformation_stack.rotator[0] will be created")
+	assert.Contains(t, plan, `module.main.aws_secretsmanager_secret.password_user["legacy_app"] will be created`)
+	assert.Contains(t, plan, `module.main.aws_secretsmanager_secret_rotation.password_user["legacy_app"] will be created`)
 
-	// This will run `terraform init` and `terraform plan` to validate configuration without creating resources
-	terraform.Init(t, terraformOptions)
-	planOutput := terraform.Plan(t, terraformOptions)
-
-	// Verify the plan completed without errors and shows expected resource creation
-	assert.NotEmpty(t, planOutput)
-	
-	// Verify core KMS resources are planned for creation
-	assert.Contains(t, planOutput, "module.main.aws_kms_key.main[0]")
-	assert.Contains(t, planOutput, "module.main.aws_kms_alias.main[0]")
-	assert.Contains(t, planOutput, "will be created")
-	
-	// Verify SNS topic IS created when alarms_config.enabled=true (set in complete example)
-	assert.Contains(t, planOutput, "module.main.aws_sns_topic.alarms[0]")
-	
-	// Verify expected resource count (3 resources: KMS key + alias + SNS topic)
-	assert.Contains(t, planOutput, "3 to add, 0 to change, 0 to destroy")
-
+	assert.Contains(t, plan, "pgaudit")
+	assert.Contains(t, plan, "pg_stat_statements")
+	assert.Contains(t, plan, `CREATE EXTENSION IF NOT EXISTS \"vector\";`)
 }
 
 func TestEnabledFalse(t *testing.T) {
 	t.Parallel()
-	expectedName := generateTestNamePrefix("comp")
 
-	terraformOptions := &terraform.Options{
-		// The path to where our Terraform code is located
-		TerraformDir: "../examples/complete",
+	plan := planExample(t, "complete", "dis", map[string]interface{}{"enabled": false})
 
-		// Variables to pass to our Terraform code using -var options
-		Vars: map[string]interface{}{
-			"enabled":          false,
-			"name_prefix":      expectedName,
-			"environment_type": "None",
-		},
-
-		// Environment variables to set when running Terraform
-		EnvVars: map[string]string{},
-	}
-
-	// At the end of the test, run `terraform destroy` to clean up any resources that were created
-	defer terraform.Destroy(t, terraformOptions)
-
-	// This will run `terraform init` and `terraform plan` to validate configuration without creating resources
-	terraform.Init(t, terraformOptions)
-	planOutput := terraform.Plan(t, terraformOptions)
-
-	// Verify the plan completed without errors and shows expected output changes
-	assert.NotEmpty(t, planOutput)
-	assert.Contains(t, planOutput, "No changes.")
-
+	// Nothing is created; only the (empty) outputs change
+	assert.NotContains(t, plan, "will be created")
+	assert.NotContains(t, plan, "Plan:")
+	assert.Regexp(t, `app_user_connect_arns\s+= \{\}`, plan)
 }
