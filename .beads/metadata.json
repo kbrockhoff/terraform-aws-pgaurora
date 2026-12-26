@@ -2,6 +2,6 @@
   "database": "dolt",
   "backend": "dolt",
   "dolt_mode": "embedded",
-  "dolt_database": "tm",
-  "project_id": "22f54700-f8f2-4409-9688-97cde5581060"
+  "dolt_database": "pgaurora",
+  "project_id": "d324dd66-219a-4204-ac30-4c2fa772fe33"
 }
