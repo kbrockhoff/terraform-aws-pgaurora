@@ -56,7 +56,9 @@ data "aws_iam_policy_document" "main" {
     actions = [
       "kms:CancelKeyDeletion",
       "kms:DescribeKey",
+      "kms:DisableKey",
       "kms:DisableKeyRotation",
+      "kms:EnableKey",
       "kms:EnableKeyRotation",
       "kms:GetKeyPolicy",
       "kms:GetKeyRotationStatus",
@@ -82,8 +84,8 @@ data "aws_iam_policy_document" "main" {
     resources = ["${local.kms_arn}:alias/${var.name_prefix}-cmk", "${local.kms_arn}:key/*"]
   }
 
-  # RDS and Secrets Manager use the caller's grants to encrypt the cluster, the managed master
-  # secret and password-user secrets, and the Data API decrypts the master secret
+  # RDS, Secrets Manager and CloudWatch Logs use the caller's grants to encrypt the cluster, the managed
+  # master secret, password-user secrets and log groups, and the Data API decrypts the master secret
   statement {
     sid    = "KmsUseThroughServices"
     effect = "Allow"
@@ -99,6 +101,7 @@ data "aws_iam_policy_document" "main" {
       test     = "StringEquals"
       variable = "kms:ViaService"
       values = [
+        "logs.${var.region}.amazonaws.com",
         "rds.${var.region}.amazonaws.com",
         "secretsmanager.${var.region}.amazonaws.com",
       ]
@@ -217,6 +220,7 @@ data "aws_iam_policy_document" "database" {
       "rds:CreateDBCluster",
       "rds:CreateDBClusterSnapshot",
       "rds:DeleteDBCluster",
+      "rds:DescribeDBClusterSnapshots",
       "rds:DescribeDBClusters",
       "rds:DisableHttpEndpoint",
       "rds:EnableHttpEndpoint",
@@ -457,7 +461,7 @@ data "aws_iam_policy_document" "network" {
   statement {
     sid       = "Ec2RotatorEniCleanup"
     effect    = "Allow"
-    actions   = ["ec2:DeleteNetworkInterface"]
+    actions   = ["ec2:DeleteNetworkInterface", "ec2:DetachNetworkInterface"]
     resources = ["${local.ec2_arn}:network-interface/*"]
   }
 
@@ -480,6 +484,7 @@ data "aws_iam_policy_document" "network" {
       "iam:TagRole",
       "iam:UntagRole",
       "iam:UpdateAssumeRolePolicy",
+      "iam:UpdateRole",
       "iam:UpdateRoleDescription",
     ]
     resources = [
