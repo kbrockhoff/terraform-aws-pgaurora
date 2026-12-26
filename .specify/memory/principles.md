@@ -1,6 +1,23 @@
 <!--
 Sync Impact Report
 ==================
+Version change: 1.0.0 → 1.1.0
+Bump rationale: MINOR. Principle IV's Enhanced-tier telemetry defaults were materially changed: UAT
+is now excluded from "on by default" monitoring and alarms. No principle was removed or redefined.
+
+Modified principles:
+- IV. Instrument for Operability: monitoring, performance insight and alarms default to on for
+  Production and MissionCritical only. In UAT they are available but opt-in.
+- Implementation Approaches, Environment-Type Driven Defaults: the Telemetry row now matches.
+
+Templates and guidance:
+- ✅ specs/001-aurora-postgresql-cluster/spec.md, plan.md: references updated to v1.1.0
+- ✅ .specify/templates/*.md and .claude/commands/iac.*.md: no change needed
+
+Deferred TODOs: none
+
+Previous report (1.0.0)
+-----------------------
 Version change: (unratified template) → 1.0.0
 Bump rationale: first ratification. Every placeholder replaced with project-specific principles.
 
@@ -100,10 +117,11 @@ detect problems, diagnose them and set capacity, at a depth that matches the env
 
 - **Baseline**: engine logs are exported to centralized logging with short retention. Default
   service metrics are available. Monitoring and alarms are off by default but can be switched on.
-- **Enhanced**: monitoring and alarms are on by default. Alarms cover availability, CPU or
-  capacity pressure, storage, connections and replica lag, and they route to a notification
-  topic that the consumer supplies or the module creates. Query-level performance insight is
-  enabled.
+- **Enhanced**: for Production and MissionCritical, monitoring, query-level performance insight
+  and alarms are on by default. UAT is production-like for cost reasons and is the exception:
+  there, these controls are available but opt-in, as in Baseline. Whenever alarms are on, they
+  cover availability, CPU or capacity pressure, storage, connections and replica lag, and they
+  route to a notification topic that the consumer supplies or the module creates.
 
 ### V. Enable Compliance Without Imposing It
 
@@ -205,7 +223,7 @@ fixed in the spec and plan, not here.
 | Topology | Single writer | Writer plus readers across AZs (UAT may use one reader) |
 | Recovery | Backups to meet 24h RPO (Ephemeral: none) | PITR to meet 12h / 1h / 5m RPO |
 | Protection | Destroy freely, short key deletion window | Deletion protection, final snapshot, 14–30 day key window |
-| Telemetry | Logs exported; monitoring and alarms opt-in | Monitoring, performance insight and alarms on |
+| Telemetry | Logs exported; monitoring and alarms opt-in | Production and MissionCritical: monitoring, performance insight and alarms on. UAT: opt-in |
 | Compliance | Controls available, off | Controls available, enabled per consumer need |
 
 UAT is production-like with some cost savings, which matches the README. Any deviation from the
@@ -247,4 +265,4 @@ and propagates to the dependent templates and commands.
 `CLAUDE.md`, and linked from `.agents/agents.md`) holds the day-to-day HOW: style, file layout and
 test patterns. It may change more often but MUST NOT contradict these principles.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-26 | **Last Amended**: 2026-12-26
+**Version**: 1.1.0 | **Ratified**: 2026-12-26 | **Last Amended**: 2026-12-26

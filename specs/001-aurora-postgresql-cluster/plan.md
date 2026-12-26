@@ -81,14 +81,14 @@ retention and longer backup retention.
 
 ## Principles Check
 
-Principles version 1.0.0. All gates pass, and the two deviations are recorded under Complexity Tracking.
+Principles version 1.1.0. All gates pass, and the two deviations are recorded under Complexity Tracking.
 
 | # | Principle | Gate | How this plan satisfies it | Status |
 |---|-----------|------|----------------------------|--------|
 | I | Secure by Default | Secure configuration is the default | Customer-managed KMS key for storage, secrets, logs, Performance Insights and SNS. `rds.force_ssl = 1`. Private subnets only. Security groups admit nothing by default. RDS-managed master password. IAM authentication on. Deletion protection and a final snapshot for the Enhanced types. | ✅ |
 | II | Resilience to Criticality | Each type meets its advertised RPO/RTO | Backup retention of 1, 7, 7, 14, 30 and 35 days by type. Aurora point-in-time recovery has about a 5-minute RPO, which covers MissionCritical. Readers in other AZs for UAT (1), Production (1) and MissionCritical (2). Single region only. | ✅ |
 | III | Cost per Environment | Cost scales with use; estimate before apply | Serverless v2 with `min_capacity = 0` for the Baseline types. Standard storage by default. No readers for the Baseline types. `cost-estimation` itemizes every billable resource. | ✅ |
-| IV | Operability | Telemetry matches the tier | Pre-created log groups with retention by type. Enhanced Monitoring and Performance Insights (Database Insights standard) on for Production and MissionCritical. CPU or ACU, memory, connections (anomaly band), local storage and replica-lag alarms routed to SNS. | ✅ |
+| IV | Operability | Telemetry matches the tier | Pre-created log groups with retention by type. Enhanced Monitoring, Performance Insights (Database Insights standard) and alarms on by default for Production and MissionCritical, and opt-in for UAT and Baseline (v1.1.0). CPU or ACU, memory, connections (anomaly band), local storage and replica-lag alarms, plus an RDS event subscription for availability events, all routed to SNS. | ✅ |
 | V | Compliance Without Imposing It | Opt-in controls through a single input | `compliance_config.audit_logging_enabled` adds pgAudit (preload library, parameters, extension, log export). `compliance_config.log_retention_days` and `backup_retention_days` override the defaults. | ✅ |
 | VI | Small, Stable Contract | Typed config objects, environment defaults, `None` escape hatch, outputs only for composition | Inputs are grouped into `cluster_config`, `network_config`, `encryption_config`, `users_config`, `extensions`, `setup_config`, `monitoring_config`, `alarms_config` and `compliance_config`, each with validation. The output list follows FR-028. | ✅ |
 | VII | Explicit Dependencies | Module owns only cluster resources; NetworkTags lookup; no third-party modules | Owns the cluster, instances, parameter groups, subnet group, security group, KMS key, log groups, SNS topic and alarms. Subnets come from `NetworkTags`. The proxy is a separate module call. The rotator is called internally (see Complexity Tracking). | ✅ |
@@ -151,8 +151,9 @@ version defines. One function serves all password users of a cluster. It is crea
 
 **RDS Proxy** (`modules/proxy`): `aws_db_proxy` with `engine_family = "POSTGRESQL"`, `require_tls = true`,
 `idle_client_timeout = 1800` and `default_auth_scheme = "IAM_AUTH"`, which gives end-to-end IAM
-authentication. It adds `auth` blocks (`auth_scheme = "SECRETS"`, `iam_auth = "REQUIRED"`,
-`client_password_auth_type = "POSTGRES_SCRAM_SHA_256"`) for each password user secret that is passed in.
+authentication from client to database. It has no `auth` blocks and never reads a credential secret.
+Password users are not supported through the proxy and connect directly to the cluster endpoints
+(FR-019a, FR-026).
 `aws_db_proxy_default_target_group` uses the source module's defaults: `connection_borrow_timeout = 120`,
 `max_connections_percent = 80`, `max_idle_connections_percent = 40` and
 `session_pinning_filters = ["EXCLUDE_VARIABLE_SETS"]`. `aws_db_proxy_target` points at the cluster, and an
@@ -183,7 +184,9 @@ authentication. It adds `auth` blocks (`auth_scheme = "SECRETS"`, `iam_auth = "R
   timestamp so it does not cause drift. `copy_tags_to_snapshot = true`.
 - `preferred_backup_window` and `preferred_maintenance_window` can be overridden. The defaults are
   `07:00-08:00` and `sun:08:30-sun:09:30` UTC.
-- Every row can be overridden individually through `cluster_config` (FR-010).
+- Every row except backup retention can be overridden individually through `cluster_config` (FR-010).
+  Backup retention is overridden only through `compliance_config.backup_retention_days` (FR-024), so a
+  single input controls it.
 
 **Snapshot restore** (FR-007):
 
@@ -235,7 +238,8 @@ with the subnets.
 
 **Rotator security group** (in `modules/password-rotator`):
 
-- Egress TCP 5432 to the cluster security group.
+- Egress TCP 5432 to the cluster security group, which the submodule receives as its required
+  `cluster_security_group_id` input. It never opens the database port to the VPC CIDR.
 - Egress TCP 443 to `secretsmanager_egress_cidr_blocks`. The default is the VPC CIDR, for consumers with a
   Secrets Manager interface endpoint. Consumers who route through NAT set `["0.0.0.0/0"]`.
 - No ingress.
@@ -265,6 +269,8 @@ needs no VPC path.
   - CloudWatch Logs, scoped by `kms:EncryptionContext:aws:logs:arn` to this module's log groups
   - SNS
   - CloudWatch alarms publishing to the encrypted topic
+  - RDS event notifications (`events.rds.amazonaws.com`: `kms:GenerateDataKey*`, `kms:Decrypt`)
+    publishing to the encrypted topic
 - `encryption_config.kms_key_id` (bring your own key) is still supported. The README documents which key
   policy statements consumers must add.
 
@@ -282,7 +288,10 @@ needs no VPC path.
 - **Read-write grants**: `USAGE, CREATE` on each schema, `ALL` on tables, sequences and functions.
 - **Read-only grants**: `USAGE` on the schema, `SELECT` on tables and sequences, `EXECUTE` on functions.
 - **Default privileges**: `ALTER DEFAULT PRIVILEGES FOR ROLE <master>, <each read-write role>, <each
-  read-write role>_clone IN SCHEMA …` repeats the grants for objects created later.
+  read-write role>_clone IN SCHEMA …` repeats the grants for objects created later. `<master>` is
+  always rendered from `aws_rds_cluster.main.master_username`, never hard-coded, because a cluster restored
+  from a snapshot keeps the snapshot's master username (for example `dladmin` or `root` from the source
+  module).
 - **Login grants**: IAM users get `GRANT rds_iam`. Password users never get `rds_iam`.
 
 **Password users** (FR-019a–c):
@@ -313,10 +322,9 @@ partition is chosen from a local map:
   the map. Until then, GovCloud fails a precondition just as China does.
 - China: not supported by the application, so the module fails with a precondition.
 
-**Proxy IAM** (in `modules/proxy`): a role trusted by `rds.amazonaws.com`, allowed
-`secretsmanager:GetSecretValue` on the password-user secrets that are passed in, and `kms:Decrypt` on the
-module key through Secrets Manager. When `default_auth_scheme = "IAM_AUTH"`, it is also allowed `rds-db:connect`
-on the cluster's dbuser ARNs, as end-to-end IAM authentication requires.
+**Proxy IAM** (in `modules/proxy`): a role trusted by `rds.amazonaws.com` and allowed only
+`rds-db:connect` on the cluster's dbuser ARNs for the identity-based user names passed in, as end-to-end
+IAM authentication requires. It has no Secrets Manager or KMS permissions.
 
 **Setup execution identity**: the Terraform runner's own credentials. It needs `rds-data:ExecuteStatement` and
 `rds-data:BatchExecuteStatement` on the cluster ARN, `secretsmanager:GetSecretValue` on the master secret, and
@@ -414,6 +422,14 @@ A `locals.environment_defaults` map (extending the template's existing map) hold
 | `DatabaseConnections` | outside the `ANOMALY_DETECTION_BAND(m1, 2)` band, per instance |
 | `FreeLocalStorage` | < 2 GiB, per instance |
 | `AuroraReplicaLagMaximum` | > 2000 ms on the cluster, only when there are readers |
+
+**Availability notifications** (FR-022): two `aws_db_event_subscription` resources, created whenever alarms
+are on. Both send to the same SNS topic.
+
+| Subscription | Source type and IDs | Event categories |
+|---|---|---|
+| Cluster | `db-cluster`, this cluster | `failover`, `failure`, `notification`, `maintenance` |
+| Instances | `db-instance`, every cluster instance | `availability`, `failover`, `failure`, `low storage`, `recovery`, `restoration` |
 
 Every alarm sets `alarm_actions` and `ok_actions` to the SNS topic. The template's `aws_sns_topic.alarms` is
 encrypted with the module key.

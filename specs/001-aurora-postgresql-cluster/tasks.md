@@ -53,10 +53,11 @@ verifications that the plan left open
   - `aws_secretsmanager_secret_version.secret_string_wo`
   - the ephemeral `aws_secretsmanager_random_password`
   - `aws_rds_cluster.manage_master_user_password` together with `snapshot_identifier`
-- [ ] T004 [P] Check that RDS Proxy accepts `default_auth_scheme = "IAM_AUTH"` together with `auth` blocks
-  that use `auth_scheme = "SECRETS"`, using the RDS Proxy API and provider documentation. Record the outcome,
-  and the fallback if they cannot be combined (secrets-based auth with `iam_auth = "REQUIRED"` for all users),
-  in the "Implementation notes" section of `specs/001-aurora-postgresql-cluster/plan.md`
+- [ ] T004 [P] Confirm from the RDS Proxy API and provider documentation that `default_auth_scheme = "IAM_AUTH"`
+  gives end-to-end IAM authentication for Aurora PostgreSQL with no `auth` blocks and no secrets, and which
+  permissions the proxy role needs (`rds-db:connect` on the dbuser ARNs). Record the outcome in the
+  "Implementation notes" section of `specs/001-aurora-postgresql-cluster/plan.md`. If end-to-end IAM is not
+  supported, stop and raise it for a spec decision. Do not add secrets for IAM users (FR-019, FR-026).
 - [ ] T005 [P] Align the scalability bullet in `specs/001-aurora-postgresql-cluster/spec.md` with FR-003 and
   plan §Compute Resources: the Baseline types scale to zero (minimum capacity 0) for every size category, and
   the source-derived minimums (0.5, 2, 4, 8) apply when the Enhanced types use the serverless override
@@ -66,7 +67,7 @@ verifications that the plan left open
   - **`cluster_config`**: `engine_version` (default `"17"`), `size_category`
     (`8G|32G|128G|256G`, default `8G`), `compute_model` (`serverless|provisioned|null`), `instance_class`,
     `min_capacity`, `max_capacity`, `reader_count` (0–15 or null), `io_optimized`, `database_name`,
-    `snapshot_identifier`, `backup_retention_days`, `deletion_protection`, `skip_final_snapshot`,
+    `snapshot_identifier`, `deletion_protection`, `skip_final_snapshot`,
     `apply_immediately`, `preferred_backup_window`, `preferred_maintenance_window`,
     `allow_major_version_upgrade`, `master_password_rotation_days`,
     `cluster_parameters`/`instance_parameters` (list of `{name, value, apply_method}`)
@@ -75,7 +76,8 @@ verifications that the plan left open
     `{access, schemas}`, `password_rotation_days` (default 30), `secretsmanager_egress_cidr_blocks`
   - **`extensions`**: list of `{name, schema, version}`
   - **`setup_config`**: `data_api_enabled`, `additional_sql_statements`
-  - **`compliance_config`**: `audit_logging_enabled`, `log_retention_days`, `backup_retention_days`
+  - **`compliance_config`**: `audit_logging_enabled`, `log_retention_days`, `backup_retention_days`. This is
+    the only override for backup retention; `cluster_config` deliberately has no retention field.
 
   Every object needs a description and `validation` blocks covering:
   - engine major in 15, 16 or 17
@@ -144,6 +146,8 @@ compute and data resource depends on these.
     proxy log groups
   - `cloudwatch.amazonaws.com` `kms:Decrypt`/`GenerateDataKey*`, so alarms can publish to the encrypted SNS
     topic
+  - `events.rds.amazonaws.com` `kms:Decrypt`/`GenerateDataKey*`, so RDS event notifications can publish to
+    the encrypted SNS topic (FR-022)
 
   Set the deletion window from `local.effective_kms_deletion_window_days`.
 - [ ] T013 [P] Create `cloudwatch.tf` with `aws_cloudwatch_log_group.postgresql`
@@ -226,13 +230,15 @@ rotator submodule, and Data API setup with extensions
     `host`, `port`, `dbname`, `username`, `password`, `masterarn` = the cluster's
     `master_user_secret[0].secret_arn`) and `secret_string_wo_version = 1`
 - [ ] T021 Create `modules/password-rotator/variables.tf`, `locals.tf`, `main.tf` and `outputs.tf` (FR-019c):
-  - **Inputs**: `enabled`, `name_prefix`, `subnet_ids`, `vpc_id`, `vpc_cidr_block`, `master_secret_arn`,
+  - **Inputs**: `enabled`, `name_prefix`, `subnet_ids`, `vpc_id`, `vpc_cidr_block`,
+    `cluster_security_group_id` (required), `master_secret_arn`,
     `kms_key_arn`, `secretsmanager_egress_cidr_blocks` (default: the VPC CIDR), `log_retention_days`,
     `application_version` (default: the version pinned in T002), `tags`
   - **Application ARN**: a partition → application ARN map. Commercial is set. GovCloud and China fail a
     `precondition` until GovCloud is confirmed.
-  - **`aws_security_group.rotator`**: egress TCP 5432 to the VPC CIDR (narrowed to the cluster security
-    group by the parent rule in T022) and egress TCP 443 to `secretsmanager_egress_cidr_blocks`. No ingress.
+  - **`aws_security_group.rotator`**: egress TCP 5432 to `cluster_security_group_id` only (an
+    `aws_vpc_security_group_egress_rule` with `referenced_security_group_id`, never the VPC CIDR), and egress
+    TCP 443 to `secretsmanager_egress_cidr_blocks`. No ingress.
   - **`aws_cloudwatch_log_group.rotator`**: `/aws/lambda/${name_prefix}-pwrotator`, KMS-encrypted.
   - **`aws_serverlessapplicationrepository_cloudformation_stack.rotator`**, with `semantic_version` pinned,
     capabilities `CAPABILITY_IAM` and `CAPABILITY_RESOURCE_POLICY`, and parameters `endpoint`
@@ -263,8 +269,10 @@ rotator submodule, and Data API setup with extensions
      user, plus `<name>_clone` `IN ROLE <name>` for password users.
   4. `GRANT rds_iam` to IAM users only.
   5. The read-write and read-only grants on the listed schemas (plan §Security).
-  6. `ALTER DEFAULT PRIVILEGES FOR ROLE postgres, <each read-write role>[, <role>_clone] IN SCHEMA ...` for
-     tables, sequences and functions.
+  6. `ALTER DEFAULT PRIVILEGES FOR ROLE <master>, <each read-write role>[, <role>_clone] IN SCHEMA ...` for
+     tables, sequences and functions. `<master>` is a template variable set from
+     `aws_rds_cluster.main.master_username` (passed in by T026), never a literal, because a restored
+     snapshot keeps its own master username.
   7. `setup_config.additional_sql_statements`.
 - [ ] T025 [P] Create `templates/run-setup.sh` (POSIX sh, `set -eu`). It:
   - reads `CLUSTER_ARN`, `SECRET_ARN`, `DATABASE`, `REGION` and `SQL_B64` from the environment
@@ -276,7 +284,9 @@ rotator submodule, and Data API setup with extensions
   - exits non-zero on any other error, printing the failing statement index but not its text when the text
     contains `PASSWORD`
 - [ ] T026 Create `setup.tf` (FR-016–FR-018):
-  - `local.setup_sql = templatefile("${path.module}/templates/setup.sql.tftpl", ...)`
+  - `local.setup_sql = templatefile("${path.module}/templates/setup.sql.tftpl", ...)`, passing
+    `master_username = aws_rds_cluster.main.master_username` together with the users, schemas, extensions and
+    statements
   - `terraform_data.setup`, with `count = local.setup_requested ? 1 : 0` and
     `triggers_replace = [sha256(local.setup_sql), aws_rds_cluster.main.cluster_resource_id]`
   - a `local-exec` provisioner running `sh ${path.module}/templates/run-setup.sh` with the environment
@@ -308,27 +318,31 @@ planned.
     - `connections` for each instance (anomaly band 2)
     - `local_storage` for each instance (FreeLocalStorage < 2 GiB)
     - `replica_lag` on the cluster (AuroraReplicaLagMaximum > 2000 ms, only when readers exist)
+  - add availability notifications: `aws_db_event_subscription.cluster` (`source_type = "db-cluster"`, this
+    cluster; categories `failover`, `failure`, `notification`, `maintenance`) and
+    `aws_db_event_subscription.instances` (`source_type = "db-instance"`, every cluster instance; categories
+    `availability`, `failover`, `failure`, `low storage`, `recovery`, `restoration`), both sending to the
+    effective topic ARN and created whenever alarms are on
 - [ ] T029 [P] Update the template's `alarms_config` defaults and validation in `variables.tf` to add threshold
   overrides (`cpu_percent`, `acu_percent`, `freeable_memory_bytes`, `free_local_storage_bytes`,
   `replica_lag_ms`, `connections_band_width`), keeping `enabled`, `create_sns_topic` and `sns_topic_arn`
 - [ ] T030 Create `modules/proxy/variables.tf`, `iam.tf`, `network.tf`, `main.tf` and `outputs.tf`
   (FR-025–FR-027):
   - **Inputs**: `enabled`, `name_prefix`, `cluster_id`, `cluster_resource_id`, `cluster_security_group_id`,
-    `subnet_ids`, `vpc_id`, `kms_key_arn`, `password_user_secret_arns` (default `{}`), `iam_user_names`,
+    `subnet_ids`, `vpc_id`, `kms_key_arn` (log encryption only), `iam_user_names`,
     `reader_endpoint_enabled`, `allowed_security_group_ids`, `allowed_cidr_blocks`, `log_retention_days`, and
     `pool_config` (default `idle_client_timeout = 1800`, `connection_borrow_timeout = 120`,
     `max_connections_percent = 80`, `max_idle_connections_percent = 40`,
     `session_pinning_filters = ["EXCLUDE_VARIABLE_SETS"]`), `tags`
-  - **IAM**: a role trusted by `rds.amazonaws.com`, with `secretsmanager:GetSecretValue` on the passed secrets,
-    `kms:Decrypt` with `kms:ViaService` Secrets Manager, and `rds-db:connect` on the cluster dbuser ARNs for
-    `iam_user_names`
+  - **IAM**: a role trusted by `rds.amazonaws.com`, allowed only `rds-db:connect` on the cluster dbuser ARNs
+    for `iam_user_names`. No Secrets Manager or KMS permissions.
   - **Network**: a proxy security group (ingress 5432 from the consumer's lists, egress 5432 to the cluster
     security group) and an `aws_vpc_security_group_ingress_rule` on the cluster security group admitting the
     proxy security group
   - **Logs**: `aws_cloudwatch_log_group` `/aws/rds/proxy/${name_prefix}-proxy`, KMS-encrypted
-  - **Proxy**: `aws_db_proxy` with `require_tls = true` and `default_auth_scheme = "IAM_AUTH"`, plus `auth`
-    blocks (`SECRETS`, `iam_auth = "REQUIRED"`, `POSTGRES_SCRAM_SHA_256`) for each password secret, using the
-    fallback recorded in T004 if needed
+  - **Proxy**: `aws_db_proxy` with `require_tls = true` and `default_auth_scheme = "IAM_AUTH"` and no `auth`
+    blocks, per T004. Password users are not supported through the proxy (FR-026); the README says they
+    connect directly to the cluster endpoints
   - `aws_db_proxy_default_target_group` with `pool_config`
   - `aws_db_proxy_target` for the cluster
   - `aws_db_proxy_endpoint` with `target_role = "READ_ONLY"` when `reader_endpoint_enabled`
@@ -351,7 +365,9 @@ planned.
   (FR-029), split into purpose-keyed policies under the managed policy size limit, and set `module_short_name`
   to `"pgaurora"`. The policies cover:
   - **RDS**: create, modify and delete for the cluster, instance, parameter groups, subnet group, proxy,
-    proxy target group and proxy endpoint; tagging; describe actions; `rds:RestoreDBClusterFromSnapshot`
+    proxy target group and proxy endpoint; event subscriptions (`rds:CreateEventSubscription`,
+    `ModifyEventSubscription`, `DeleteEventSubscription`, `AddSourceIdentifierToSubscription`,
+    `RemoveSourceIdentifierFromSubscription`); tagging; describe actions; `rds:RestoreDBClusterFromSnapshot`
   - **Data API**: `rds-data:ExecuteStatement` and `rds-data:BatchExecuteStatement`, scoped to
     `${name_prefix}*` clusters
   - **Secrets Manager**: actions on `${name_prefix}/*` and `rds!cluster-*` secrets, including
@@ -403,7 +419,8 @@ Validation)
   - audit logging, alarms with a module-created topic, and an extra cluster parameter
 - [ ] T037 [P] Create `examples/proxy/` (`main.tf`, `variables.tf`, `outputs.tf`, `versions.tf`,
   `terraform.auto.tfvars`, `README.md`): a UAT cluster with one reader, plus `module "proxy"` wired from the
-  root outputs, with one IAM user and one password user
+  root outputs, with two IAM users (one read-write, one read-only). The proxy example has no password users,
+  because the proxy supports IAM only
 - [ ] T038 [P] Create `examples/password-rotator/` (`main.tf`, `variables.tf`, `outputs.tf`, `versions.tf`,
   `terraform.auto.tfvars`, `README.md`): a cluster plus a standalone `module "password_rotator"` and a
   consumer-managed `aws_secretsmanager_secret_rotation`
@@ -411,7 +428,7 @@ Validation)
   exactly one `aws_rds_cluster_instance`, `serverlessv2_scaling_configuration` with `min_capacity = 0`, and no
   `terraform_data.setup`, `password_rotator` or alarm resources
 - [ ] T040 [P] Update `test/complete_test.go`. Its plan must contain 2 instances, `storage_type = "aurora-iopt1"`,
-  `deletion_protection = true`, the alarms, `terraform_data.setup`, the password-rotator stack, one password
+  `deletion_protection = true`, the alarms, both `aws_db_event_subscription` resources, `terraform_data.setup`, the password-rotator stack, one password
   secret plus its rotation, and a cluster parameter group containing `pgaudit` and `pg_stat_statements`
 - [ ] T041 [P] Create `test/proxy_test.go`: plan `examples/proxy` and check for `aws_db_proxy` with
   `require_tls = true`, the read-only `aws_db_proxy_endpoint`, and the proxy ingress rule on the cluster
@@ -426,6 +443,8 @@ Validation)
   - a supported-major snapshot plans with a null `database_name`, `manage_master_user_password = true` and
     the module KMS key
   - a major-13 snapshot fails the precondition (`expect_failures`)
+  - a snapshot whose master username is `dladmin` renders setup SQL whose `ALTER DEFAULT PRIVILEGES FOR ROLE`
+    names `dladmin`, not `postgres`
 - [ ] T045 [P] Create `tests/validation.tftest.hcl` with `expect_failures` cases for:
   - an unsupported engine major (14)
   - an unknown size category

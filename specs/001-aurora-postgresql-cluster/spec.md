@@ -22,7 +22,7 @@ module's useful capabilities:
 - an optional connection pooling proxy
 - restore from snapshot
 
-The new module brings these capabilities in line with this project's principles (v1.0.0) and makes five
+The new module brings these capabilities in line with this project's principles (v1.1.0) and makes five
 material changes:
 
 1. Initial SQL setup runs through the database service's managed HTTP query interface (data API). The source
@@ -245,6 +245,9 @@ A public, versioned module that:
     rotation function from the password rotator submodule (FR-019c)
   - admit the rotation function's security group in the cluster's security group
   - output the secret ARN for each password user
+
+  Password users connect directly to the cluster endpoints only. The proxy submodule does not support
+  password authentication (FR-026).
 - **FR-019b**: When no password users are declared, the module MUST NOT create any rotation function,
   rotation security group or per-user secret.
 - **FR-019c**: A separate password rotator submodule MUST own the rotation function and everything it needs:
@@ -259,8 +262,9 @@ A public, versioned module that:
 
   The root module MUST call the submodule itself when at least one password user is declared, so consumers
   do not have to wire it up. The submodule MUST also work standalone, for rotating consumer-managed
-  PostgreSQL secrets for the same cluster. Its inputs are the cluster's subnets and network, the master
-  secret ARN, the encryption key ARN and the secret ARNs to rotate. Its outputs are the rotation function
+  PostgreSQL secrets for the same cluster. Its inputs are the cluster's subnets and network, the cluster's
+  security group (the only destination its function may reach on the database port), the master secret
+  ARN, the encryption key ARN and the secret ARNs to rotate. Its outputs are the rotation function
   ARN and its security group ID. One rotation function serves all password users of a cluster.
 - **FR-020**: The module MUST support individual human access for ad hoc queries, as follows:
   - it creates a database user with identity-based login for each declared person
@@ -281,11 +285,15 @@ A public, versioned module that:
   - database connections, including anomaly detection carried forward from the source module
   - free local storage
   - replica lag, when readers exist
+  - availability: database service events for the cluster and its instances covering failover, failure,
+    unplanned restart, instance unavailability and low storage
 
-  The alarms MUST route to a notification topic, either one the consumer supplies or one the module creates.
+  The alarms and availability notifications MUST route to a notification topic, either one the consumer
+  supplies or one the module creates.
 - **FR-023**: When monitoring is enabled, the module MUST turn on enhanced OS-level monitoring and
   query-level performance insight. Monitoring and alarms MUST be on by default for Production and
-  MissionCritical and off by default otherwise.
+  MissionCritical and off by default for every other type, including UAT (principles v1.1.0,
+  Principle IV), where they remain available as an opt-in.
 
 #### Compliance (opt-in)
 
@@ -296,13 +304,14 @@ A public, versioned module that:
 #### Connection Pooling Proxy Submodule
 
 - **FR-025**: A separate, optional submodule MUST provision a managed connection pooling proxy in front of
-  the cluster. It consumes the parent module's outputs: cluster identifier, security group, subnets,
-  encryption key and master secret. Using it is a separate module call. The root module MUST NOT gain any
+  the cluster. It consumes the parent module's outputs: cluster identifier and resource identifier,
+  security group, subnets, encryption key and the identity-based user names. Using it is a separate module call. The root module MUST NOT gain any
   proxy-specific inputs.
 - **FR-026**: The proxy submodule MUST:
   - require encrypted client connections
-  - authenticate identity-based users through the identity service, and password users through their
-    secrets (FR-019a), so both authentication methods work through the proxy
+  - authenticate clients only through the identity service, end to end from client to database, for the
+    identity-based users declared in FR-019 and FR-020. Password authentication is not supported through
+    the proxy, so the proxy needs no access to any credential secret.
   - use its own network security group, admitting only the sources the consumer lists
   - expose a read-write endpoint, and a read-only endpoint when the cluster has readers
   - let consumers tune connection-pool settings (borrow timeout, maximum and idle connection percentages,
@@ -511,8 +520,8 @@ always on.
   spread across at least two availability zones (three for MissionCritical).
 - The Terraform runner can reach the cloud provider's public API endpoints, which is enough for initial SQL
   setup through the data API. It does not need network reachability to the database.
-- Application users connect directly to the cluster or through the proxy submodule, using identity-service
-  tokens by default, or a password secret for users who opt in.
+- Identity-based users connect directly to the cluster or through the proxy submodule, using
+  identity-service tokens. Password users connect directly to the cluster only.
 - The private database subnets can reach the secret service's API, through a private service endpoint or
   outbound network access, so the rotation function for password users can work. The module does not create
   that path, but documents the requirement.
@@ -580,5 +589,11 @@ always on.
 - **Revision 2 (2026-12-26)**: the rotation function moved into its own password rotator submodule
   (FR-019c). The root module calls the submodule when password users exist, and the submodule can also be
   used standalone. FR-019a, FR-029 and the test list were updated.
+- **Revision 3 (2026-12-26)**, from `/iac.analyze` findings:
+  - UAT monitoring and alarms are opt-in, per the principles amendment to v1.1.0 (FR-023).
+  - Availability notifications were added (FR-022).
+  - The proxy supports identity-based authentication only, and password users connect directly
+    (FR-019a, FR-025, FR-026).
+  - The rotator's database-port egress is limited to the cluster security group (FR-019c).
 - Exact capacity ranges, instance sizes, retention days and alarm thresholds are fixed in `plan.md`, within
-  the tier rules in principles v1.0.0.
+  the tier rules in principles v1.1.0.
