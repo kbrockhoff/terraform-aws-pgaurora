@@ -8,13 +8,13 @@ locals {
 
   # Roles to create: every user, plus the alternate "_clone" role of each password user
   setup_roles = concat(
-    [for name in sort(keys(merge(var.users_config.app_users, var.users_config.human_users))) : { name = name, member_of = null }],
+    [for name in sort(keys(merge(local.app_users, var.users_config.human_users))) : { name = name, member_of = null }],
     [for name in sort(keys(local.password_users)) : { name = "${name}_clone", member_of = name }],
   )
 
   # All users and their effective access and schemas
   setup_users = merge(
-    { for k, v in var.users_config.app_users : k => { access = v.access, schemas = v.schemas } },
+    { for k, v in local.app_users : k => { access = v.access, schemas = v.schemas } },
     { for k, v in var.users_config.human_users : k => { access = v.access, schemas = v.schemas } },
   )
 
@@ -67,6 +67,16 @@ locals {
     grant_users           = sort(keys(local.setup_users))
     grants                = local.setup_grants
     additional_statements = var.setup_config.additional_sql_statements
+    # Publication, replication grant and the pipeline's bookkeeping schema (FR-007, FR-008): the
+    # Debezium offsets table or the DMS heartbeat table, owned by the replication user
+    cdc = local.cdc_enabled ? {
+      username           = local.cdc_username
+      publication        = local.cdc_publication_name
+      all                = local.cdc_tables.all
+      schemas            = sort(local.cdc_tables.schemas)
+      tables             = sort(local.cdc_tables.tables)
+      bookkeeping_schema = lookup({ dms = "dms_cdc", debezium = "debezium_cdc" }, local.cdc_mode, null)
+    } : null
   })
 
   setup_statements = compact([for s in split("\n--;;\n", "\n${local.setup_sql}") : trimspace(s)])

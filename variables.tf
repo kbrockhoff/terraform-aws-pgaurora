@@ -272,6 +272,11 @@ variable "users_config" {
     error_message = "postgres is the master role and cannot be declared as a user."
   }
 
+  validation {
+    condition     = !anytrue([for n in concat(keys(var.users_config.app_users), keys(var.users_config.human_users)) : contains(["cdc_replicator", "cdc_replicator_clone"], n)])
+    error_message = "cdc_replicator is reserved for the module's change data capture user and cannot be declared as a user."
+  }
+
   # Each password user's alternate role <name>_clone must not be a declared user
   validation {
     condition = alltrue([
@@ -454,6 +459,9 @@ variable "cost_estimation_config" {
     - log_ingestion_gb: CloudWatch Logs ingestion per month (PostgreSQL logs and Enhanced
       Monitoring).
     - rds_proxy_enabled: include an RDS Proxy from the proxy submodule in front of the cluster.
+    - cdc_change_gb_per_day: change records produced per day by the dms or debezium pipeline, in
+      GB. It sets Kinesis ingest, channel processing, retention beyond 24 hours, and the raw
+      table's growth (one month of changes).
   EOT
   type = object({
     enabled                        = bool
@@ -464,6 +472,7 @@ variable "cost_estimation_config" {
     serverless_active_hours        = optional(number)
     log_ingestion_gb               = optional(number, 1)
     rds_proxy_enabled              = optional(bool, false)
+    cdc_change_gb_per_day          = optional(number, 1)
   })
   default = {
     enabled = true
@@ -478,8 +487,214 @@ variable "cost_estimation_config" {
       coalesce(var.cost_estimation_config.serverless_average_acu, 0) >= 0 &&
       coalesce(var.cost_estimation_config.serverless_active_hours, 0) >= 0 &&
       coalesce(var.cost_estimation_config.serverless_active_hours, 0) <= 744 &&
-      var.cost_estimation_config.log_ingestion_gb >= 0
+      var.cost_estimation_config.log_ingestion_gb >= 0 &&
+      var.cost_estimation_config.cdc_change_gb_per_day >= 0
     )
     error_message = "Cost estimation assumptions must be zero or positive, backup_daily_change_ratio at most 1, and serverless_active_hours at most 744."
+  }
+}
+
+# ----
+# Change data capture (CDC)
+# ----
+
+variable "cdc_config" {
+  description = <<-EOT
+    Change data capture. mode selects what the module provisions:
+    - "none" (default): nothing changes.
+    - "external": the cluster is prepared for logical replication (parameters, a cdc_replicator user with
+      rds_replication, a publication, slot alarms) for a CDC tool you run yourself.
+    - "dms": "external" plus the cdc-dms submodule (DMS replication instance and task, Kinesis stream and
+      channel) writing raw change records to an Iceberg streaming table in table_bucket_arn.
+    - "debezium": "external" plus the cdc-debezium submodule (Debezium Server on ECS Fargate, Kinesis
+      stream and channel) writing to an Iceberg streaming table in table_bucket_arn.
+    With logical replication on, Aurora keeps Serverless v2 writers at 0.5 ACU instead of pausing.
+    Attributes:
+    - table_bucket_arn: S3 table bucket for the raw table. Required for dms and debezium, rejected otherwise.
+    - tables: what to capture. schemas (default ["public"]) and tables ("schema.table"), or all = true.
+    - initial_snapshot: emit the existing rows before streaming changes.
+    - wal_keep_size_gb: WAL kept for a lagging slot before it is invalidated. Null uses the environment
+      default (10 GiB Baseline, 50 GiB UAT, 200 GiB Production and MissionCritical).
+    - external_sources: security groups and CIDR blocks admitted on the database port (external only).
+    - namespace, table_name: where the raw table is written. Defaults: name_prefix with - changed to _,
+      and cdc_raw_<mode>.
+    - data_freshness_seconds: delivery buffering window, 300 to 900.
+    - stream_retention_hours: Kinesis retention. Null uses the environment default (24 h Baseline, 7 days otherwise).
+    - subscriber_principal_arns: IAM principals allowed to read the stream.
+    - create_vpc_endpoints: create interface endpoints for the pipeline. Set false when the VPC already
+      has them or routes through NAT.
+    - remove_tables_on_destroy: delete the raw table when the pipeline is destroyed.
+    CDC alarms follow alarms_config.enabled and go to the module's alarm topic.
+    - dms: instance_class, multi_az, create_dms_service_roles (the account-level dms-vpc-role and
+      dms-cloudwatch-logs-role; set false when they already exist).
+    - debezium: image_tag, cpu, memory, create_pull_through_cache_rule, image_repository_prefix,
+      redeploy_schedule.
+  EOT
+  type = object({
+    mode             = optional(string, "none")
+    table_bucket_arn = optional(string)
+    tables = optional(object({
+      schemas = optional(list(string), ["public"])
+      tables  = optional(list(string), [])
+      all     = optional(bool, false)
+    }), {})
+    initial_snapshot = optional(bool, true)
+    wal_keep_size_gb = optional(number)
+    external_sources = optional(object({
+      security_group_ids = optional(list(string), [])
+      cidr_blocks        = optional(list(string), [])
+    }), {})
+    namespace                 = optional(string)
+    table_name                = optional(string)
+    data_freshness_seconds    = optional(number, 300)
+    stream_retention_hours    = optional(number)
+    subscriber_principal_arns = optional(list(string), [])
+    create_vpc_endpoints      = optional(bool, true)
+    remove_tables_on_destroy  = optional(bool, false)
+    dms = optional(object({
+      instance_class           = optional(string)
+      multi_az                 = optional(bool)
+      create_dms_service_roles = optional(bool, true)
+    }), {})
+    debezium = optional(object({
+      image_tag                      = optional(string)
+      image_digest                   = optional(string)
+      cpu                            = optional(number)
+      memory                         = optional(number)
+      create_pull_through_cache_rule = optional(bool, true)
+      image_repository_prefix        = optional(string)
+      redeploy_schedule              = optional(string, "rate(7 days)")
+    }), {})
+  })
+  default = {}
+
+  validation {
+    condition     = contains(["none", "external", "dms", "debezium"], var.cdc_config.mode)
+    error_message = "cdc_config.mode must be one of: none, external, dms, debezium."
+  }
+
+  validation {
+    condition = (
+      contains(["dms", "debezium"], var.cdc_config.mode) ? var.cdc_config.table_bucket_arn != null : var.cdc_config.table_bucket_arn == null
+    )
+    error_message = "cdc_config.table_bucket_arn is required when mode is dms or debezium, and must be null otherwise."
+  }
+
+  validation {
+    condition = var.cdc_config.table_bucket_arn == null || can(regex(
+      "^arn:aws[a-z-]*:s3tables:[a-z0-9-]+:[0-9]{12}:bucket/[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$", coalesce(var.cdc_config.table_bucket_arn, "x")
+    ))
+    error_message = "cdc_config.table_bucket_arn must be an S3 table bucket ARN (arn:aws:s3tables:<region>:<account>:bucket/<name>)."
+  }
+
+  validation {
+    condition = alltrue(concat(
+      [for s in var.cdc_config.tables.schemas : can(regex("^[a-z_][a-z0-9_]{0,62}$", s))],
+      [for t in var.cdc_config.tables.tables : can(regex("^[a-z_][a-z0-9_]{0,62}\\.[a-z_][a-z0-9_]{0,62}$", t))],
+    ))
+    error_message = "cdc_config.tables.schemas entries must be lowercase identifiers, and tables entries must be schema.table with lowercase identifiers."
+  }
+
+  validation {
+    condition = var.cdc_config.tables.all || (
+      length(var.cdc_config.tables.schemas) + length(var.cdc_config.tables.tables) > 0
+    )
+    error_message = "cdc_config.tables must list at least one schema or table, or set all = true."
+  }
+
+  validation {
+    condition     = !contains(concat(var.cdc_config.tables.schemas, [for t in var.cdc_config.tables.tables : split(".", t)[0]]), "debezium_cdc") && !contains(concat(var.cdc_config.tables.schemas, [for t in var.cdc_config.tables.tables : split(".", t)[0]]), "dms_cdc")
+    error_message = "The debezium_cdc and dms_cdc schemas hold pipeline bookkeeping and cannot be captured."
+  }
+
+  validation {
+    condition     = var.cdc_config.wal_keep_size_gb == null || (coalesce(var.cdc_config.wal_keep_size_gb, 1) >= 1 && coalesce(var.cdc_config.wal_keep_size_gb, 1) <= 1024)
+    error_message = "cdc_config.wal_keep_size_gb must be between 1 and 1024."
+  }
+
+  validation {
+    condition = var.cdc_config.mode == "external" || (
+      length(var.cdc_config.external_sources.security_group_ids) == 0 && length(var.cdc_config.external_sources.cidr_blocks) == 0
+    )
+    error_message = "cdc_config.external_sources can only be set when mode is external."
+  }
+
+  validation {
+    condition = (
+      alltrue([for g in var.cdc_config.external_sources.security_group_ids : can(regex("^sg-[0-9a-f]+$", g))]) &&
+      alltrue([for c in var.cdc_config.external_sources.cidr_blocks : can(cidrhost(c, 0)) && !endswith(c, "/0")])
+    )
+    error_message = "cdc_config.external_sources.security_group_ids must be security group IDs, and cidr_blocks valid IPv4 CIDR blocks other than a /0."
+  }
+
+  validation {
+    condition = alltrue([
+      for n in compact([var.cdc_config.namespace, var.cdc_config.table_name]) : can(regex("^[a-z0-9_]{1,255}$", n))
+    ])
+    error_message = "cdc_config.namespace and table_name must contain only lowercase letters, digits and underscores."
+  }
+
+  validation {
+    condition     = var.cdc_config.data_freshness_seconds >= 300 && var.cdc_config.data_freshness_seconds <= 900
+    error_message = "cdc_config.data_freshness_seconds must be between 300 and 900."
+  }
+
+  validation {
+    condition     = var.cdc_config.stream_retention_hours == null || (coalesce(var.cdc_config.stream_retention_hours, 24) >= 24 && coalesce(var.cdc_config.stream_retention_hours, 24) <= 8760)
+    error_message = "cdc_config.stream_retention_hours must be between 24 and 8760."
+  }
+
+  validation {
+    condition     = alltrue([for a in var.cdc_config.subscriber_principal_arns : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:", a))])
+    error_message = "cdc_config.subscriber_principal_arns entries must be IAM ARNs."
+  }
+
+  validation {
+    condition = var.cdc_config.mode == "dms" || (
+      var.cdc_config.dms.instance_class == null && var.cdc_config.dms.multi_az == null
+    )
+    error_message = "cdc_config.dms settings can only be set when mode is dms."
+  }
+
+  validation {
+    condition     = var.cdc_config.dms.instance_class == null || can(regex("^dms\\.[a-z0-9]+\\.[a-z0-9]+$", coalesce(var.cdc_config.dms.instance_class, "x")))
+    error_message = "cdc_config.dms.instance_class must be a DMS replication instance class such as dms.t3.small."
+  }
+
+  validation {
+    condition = var.cdc_config.mode == "debezium" || (
+      var.cdc_config.debezium.image_tag == null && var.cdc_config.debezium.image_digest == null &&
+      var.cdc_config.debezium.cpu == null && var.cdc_config.debezium.memory == null &&
+      var.cdc_config.debezium.image_repository_prefix == null
+    )
+    error_message = "cdc_config.debezium settings can only be set when mode is debezium."
+  }
+
+  validation {
+    condition     = var.cdc_config.debezium.create_pull_through_cache_rule || var.cdc_config.debezium.image_repository_prefix != null
+    error_message = "cdc_config.debezium.image_repository_prefix is required when create_pull_through_cache_rule is false."
+  }
+
+  validation {
+    condition     = can(regex("^(rate|cron)\\(", var.cdc_config.debezium.redeploy_schedule))
+    error_message = "cdc_config.debezium.redeploy_schedule must be an EventBridge Scheduler rate() or cron() expression."
+  }
+
+  validation {
+    condition     = var.cdc_config.debezium.image_digest == null || can(regex("^sha256:[0-9a-f]{64}$", coalesce(var.cdc_config.debezium.image_digest, "x")))
+    error_message = "cdc_config.debezium.image_digest must be a sha256 digest (sha256:<64 hex characters>)."
+  }
+
+  validation {
+    condition = ((var.cdc_config.debezium.cpu == null) == (var.cdc_config.debezium.memory == null)) && (
+      var.cdc_config.debezium.cpu == null || contains(lookup({
+        "256"  = [512, 1024, 2048]
+        "512"  = [1024, 2048, 3072, 4096]
+        "1024" = [2048, 3072, 4096, 5120, 6144, 7168, 8192]
+        "2048" = [4096, 5120, 6144, 7168, 8192, 9216, 10240, 11264, 12288, 13312, 14336, 15360, 16384]
+        "4096" = [8192, 12288, 16384, 20480, 24576, 28672, 30720]
+      }, tostring(coalesce(var.cdc_config.debezium.cpu, 0)), []), coalesce(var.cdc_config.debezium.memory, 0))
+    )
+    error_message = "cdc_config.debezium.cpu and memory must be set together and form a valid Fargate combination (for example 512/1024, 1024/2048, 2048/4096)."
   }
 }

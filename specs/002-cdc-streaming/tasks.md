@@ -48,10 +48,10 @@ Polish.
 **Purpose**: provider constraints, the `cdc_config` contract and its defaults, and the verifications
 that decide fallbacks F1–F3
 
-- [ ] T001 Update `versions.tf`:
+- [X] T001 Update `versions.tf`:
   - add `awscc = { source = "hashicorp/awscc", version = ">= 1.112, < 2.0" }` to `required_providers`
   - add a comment that awscc is used only for `awscc_kinesis_channel` (Plan §Technical Context)
-- [ ] T002 Add the `cdc_config` variable to `variables.tf`, with the exact shape in Plan §Environment
+- [X] T002 Add the `cdc_config` variable to `variables.tf`, with the exact shape in Plan §Environment
   Configuration and the validation rules in Mod §1:
   - `mode` is one of `none`, `external`, `dms` or `debezium`
   - `table_bucket_arn` is required for `dms` and `debezium` and must be null otherwise, and must match the
@@ -66,7 +66,7 @@ that decide fallbacks F1–F3
   - `debezium.redeploy_schedule` matches `^(rate|cron)\(`
 
   The default is `{}`, so `mode = "none"` gives no plan diff against v0.1.0 (FR-001).
-- [ ] T003 Add the CDC defaults to the environment map in `locals.tf`, and add resolved `cdc_*` locals:
+- [X] T003 Add the CDC defaults to the environment map in `locals.tf`, and add resolved `cdc_*` locals:
   - `cdc_enabled`, `cdc_pipeline` (`dms` or `debezium` or null)
   - `cdc_wal_keep_size_mb`: 10/50/200 GiB by tier (Plan §Environment Configuration)
   - `cdc_stream_retention_hours`: 24 for Baseline, 168 for UAT and above
@@ -134,30 +134,30 @@ that decide fallbacks F1–F3
 **Purpose**: cluster-side ingress and key grants, plus the security groups, endpoints and IAM of each
 submodule. This tier blocks every pipeline resource.
 
-- [ ] T009 Add CDC ingress rules to `network.tf`:
+- [X] T009 Add CDC ingress rules to `network.tf`:
   - In `external` mode, add one `aws_vpc_security_group_ingress_rule` on 5432 per entry in
     `cdc_config.external_sources.security_group_ids` and `.cidr_blocks`.
   - In pipeline modes, add one rule on 5432 from `module.cdc_dms[0].security_group_id` or
     `module.cdc_debezium[0].security_group_id`.
   - Give each rule a description and tags (FR-011, FR-018).
-- [ ] T010 Extend the key policy in `kms.tf` with statements, active only when `cdc_enabled`, that let
+- [X] T010 Extend the key policy in `kms.tf` with statements, active only when `cdc_enabled`, that let
   `dms.amazonaws.com`, `kinesis.amazonaws.com`, `ecr.amazonaws.com`, `logs.<region>.amazonaws.com` and
   `s3.amazonaws.com` use the key. Condition each on `kms:ViaService` (where it applies) and
   `aws:SourceAccount`. Use `aws_iam_policy_document` (Plan §Security).
-- [ ] T011 [P] Scaffold `modules/cdc-kinesis-delivery/`:
+- [X] T011 [P] Scaffold `modules/cdc-kinesis-delivery/`:
   - `versions.tf` (aws and awscc)
   - `variables.tf`, with every input in Mod §2 and validations for freshness, retention and names
   - `locals.tf`, with names, tags and module metadata tags
   - `outputs.tf`, with every output in Mod §2
   - a `README.md` stub that marks the module internal
-- [ ] T012 [P] Scaffold `modules/cdc-dms/`:
+- [X] T012 [P] Scaffold `modules/cdc-dms/`:
   - `versions.tf`
   - `variables.tf`, with every input in Mod §3 and validations
   - `locals.tf`, with env defaults for the instance class, Multi-AZ, storage and the pinned DMS engine
     version
   - `outputs.tf`
   - a `README.md` stub
-- [ ] T013 [P] Scaffold `modules/cdc-debezium/`:
+- [X] T013 [P] Scaffold `modules/cdc-debezium/`:
   - `versions.tf`
   - `variables.tf`, with every input in Mod §4. Validate that `engine.extra_properties` keys match
     `^[a-z0-9.]+$` and don't override the managed keys (credentials, `sink.*`, `offset.*`, `format.*`).
@@ -165,14 +165,14 @@ submodule. This tier blocks every pipeline resource.
     `repository_prefix = "${var.name_prefix}-quay"`
   - `outputs.tf`
   - a `README.md` stub
-- [ ] T014 [P] Create `modules/cdc-dms/network.tf`:
+- [X] T014 [P] Create `modules/cdc-dms/network.tf`:
   - SG `<prefix>-cdc-dms` with no ingress. Egress on 5432 to the cluster SG, and on 443 to the endpoint SG,
     or to `0.0.0.0/0` when `create_vpc_endpoints = false`.
   - Endpoint SG `<prefix>-cdc-dms-endpoints`, admitting 443 from the pipeline SG.
   - Interface endpoints `secretsmanager` and `kinesis-streams`, with private DNS, when
     `create_vpc_endpoints`.
   - When `cluster_ingress = true` (standalone use), a 5432 ingress rule on the cluster SG.
-- [ ] T015 [P] Create `modules/cdc-debezium/network.tf`:
+- [X] T015 [P] Create `modules/cdc-debezium/network.tf`:
   - SG `<prefix>-cdc-debezium` with no ingress. Egress on 5432 to the cluster SG, on 443 to the endpoint
     SG or `0.0.0.0/0`, and on 443 to the S3 prefix list.
   - Endpoint SG.
@@ -181,7 +181,7 @@ submodule. This tier blocks every pipeline resource.
     when `create_vpc_endpoints`.
   - The optional `cluster_ingress` rule.
   - A precondition that Enhanced tiers have subnets in 2 or more AZs.
-- [ ] T016 [P] Create `modules/cdc-kinesis-delivery/iam.tf` with the channel role (trust
+- [X] T016 [P] Create `modules/cdc-kinesis-delivery/iam.tf` with the channel role (trust
   `kinesis.amazonaws.com`, conditioned on `aws:SourceAccount`). Grant only:
   - `kinesis:DescribeStream*`, `GetRecords`, `GetShardIterator`, `ListShards` and `SubscribeToShard` on
     the stream
@@ -191,13 +191,13 @@ submodule. This tier blocks every pipeline resource.
   - `s3:PutObject` on the DLQ prefix
   - `logs:CreateLogStream` and `PutLogEvents` on its log group
   - `kms:GenerateDataKey*`, `Decrypt` and `DescribeKey` on the key
-- [ ] T017 [P] Create `modules/cdc-dms/iam.tf`:
+- [X] T017 [P] Create `modules/cdc-dms/iam.tf`:
   - `dms-access` role: `secretsmanager:GetSecretValue` on `source.secret_arn` and `kms:Decrypt`
   - `dms-kinesis-target` role: `kinesis:PutRecord`, `PutRecords`, `DescribeStream` and
     `DescribeStreamSummary` on the stream, and `kms:GenerateDataKey`
   - `dms-vpc-role` and `dms-cloudwatch-logs-role`, with the AWS managed policies, only when
     `create_dms_service_roles`
-- [ ] T018 [P] Create `modules/cdc-debezium/iam.tf`:
+- [X] T018 [P] Create `modules/cdc-debezium/iam.tf`:
   - task role: Kinesis `PutRecord`, `PutRecords`, `DescribeStream`, `DescribeStreamSummary` and
     `ListShards` on the stream, and `kms:GenerateDataKey`
   - execution role: `logs:CreateLogStream` and `PutLogEvents` on its log group;
@@ -217,7 +217,7 @@ submodule. This tier blocks every pipeline resource.
 
 ### Database preparation (root)
 
-- [ ] T019 Add logical replication parameters to the cluster parameter group in `parameter-groups.tf`,
+- [X] T019 Add logical replication parameters to the cluster parameter group in `parameter-groups.tf`,
   only when `cdc_enabled`:
   - `rds.logical_replication = 1`, applied `pending-reboot`
   - `max_replication_slots = 10` and `max_wal_senders = 10`
@@ -226,13 +226,13 @@ submodule. This tier blocks every pipeline resource.
 
   Consumer-supplied parameters can override all of these except `rds.logical_replication` (FR-005,
   FR-009).
-- [ ] T020 Add the internal `cdc_replicator` password user in `users.tf`, when `cdc_enabled`:
+- [X] T020 Add the internal `cdc_replicator` password user in `users.tf`, when `cdc_enabled`:
   - Merge it into the password-user set, with `access = "read_only"` and the schemas from
     `cdc_config.tables` (or all schemas in the database when `tables.all`), so the existing ephemeral seed,
     `secret_string_wo`, the alternating-users rotator call (`modules/password-rotator`) and the `_clone`
     role all apply unchanged (FR-007).
   - Reject a consumer user named `cdc_replicator` with a validation.
-- [ ] T021 Extend `templates/setup.sql.tftpl` and its inputs in `setup.tf`, when `cdc_enabled`. All
+- [X] T021 Extend `templates/setup.sql.tftpl` and its inputs in `setup.tf`, when `cdc_enabled`. All
   statements must be idempotent and safe on restored snapshots:
   - `GRANT rds_replication TO cdc_replicator`
   - `CREATE PUBLICATION <name>` if it is missing, then on every run
@@ -243,7 +243,7 @@ submodule. This tier blocks every pipeline resource.
     schema left out of the publication
 
   When `cdc_config` changes, setup re-runs through its trigger hash (FR-008).
-- [ ] T022 [P] Add `tests/setup_sql.tftest.hcl` cases. Assert that the rendered SQL holds:
+- [X] T022 [P] Add `tests/setup_sql.tftest.hcl` cases. Assert that the rendered SQL holds:
   - for `external`, the publication and the replication grant, with no `debezium_cdc` schema
   - for `debezium`, the `debezium_cdc` schema
   - for a table list given by schema, by table, and as all tables, the matching publication statements
@@ -251,18 +251,18 @@ submodule. This tier blocks every pipeline resource.
 
 ### Shared delivery (`modules/cdc-kinesis-delivery`)
 
-- [ ] T023 Create `modules/cdc-kinesis-delivery/stream.tf`:
+- [X] T023 Create `modules/cdc-kinesis-delivery/stream.tf`:
   - `aws_kinesis_stream`: `stream_mode_details { stream_mode = "ON_DEMAND" }`, `encryption_type = "KMS"`,
     `kms_key_id = var.kms_key_arn`, `retention_period = var.stream_retention_hours`, `data_tags`
   - `aws_kinesis_resource_policy`, granting read actions to `subscriber_principal_arns` when the list is
     not empty (FR-028)
-- [ ] T024 Create `modules/cdc-kinesis-delivery/storage.tf` with the DLQ bucket:
+- [X] T024 Create `modules/cdc-kinesis-delivery/storage.tf` with the DLQ bucket:
   - `aws_s3_bucket` named `<prefix>-cdc-dlq-<suffix>`
   - versioning, SSE-KMS with the parent key and a bucket key, and a 90-day expiration lifecycle
   - a public access block
   - a TLS-only bucket policy that also allows the channel role to write
   - Checkov skips `CKV_AWS_18` and `CKV2_AWS_62`, each with its reason
-- [ ] T025 Create `modules/cdc-kinesis-delivery/channel.tf`:
+- [X] T025 Create `modules/cdc-kinesis-delivery/channel.tf`:
   - `aws_glue_registry` and `aws_glue_schema`, with `data_format = "JSON"`,
     `compatibility = "NONE"` and `schema_definition = var.schema_definition`
   - `aws_s3tables_namespace` (when `create_namespace`)
@@ -278,19 +278,19 @@ submodule. This tier blocks every pipeline resource.
     - tags converted to the awscc list form
 
   `depends_on` covers the role policy and the namespace.
-- [ ] T026 Create `modules/cdc-kinesis-delivery/cleanup.tf` with a destroy-time `terraform_data`. When
+- [X] T026 Create `modules/cdc-kinesis-delivery/cleanup.tf` with a destroy-time `terraform_data`. When
   `remove_table_on_destroy`, it runs `aws s3tables delete-table` for the namespace and table. The values
   it needs come from `input`, and the command must tolerate a table that doesn't exist (Plan §State
   Management).
 
 ### `dms` producer (`modules/cdc-dms`)
 
-- [ ] T027 Create `modules/cdc-dms/schemas/dms-raw.json`, the Glue JSON Schema from Arch §3 as finalized by
+- [X] T027 Create `modules/cdc-dms/schemas/dms-raw.json`, the Glue JSON Schema from Arch §3 as finalized by
   T005/T008:
   - `metadata` is a required object holding the record and transaction fields
   - `data` and `before_image` are optional maps, typed per T004
   - the partition column is a date-time string
-- [ ] T028 Create `modules/cdc-dms/main.tf`:
+- [X] T028 Create `modules/cdc-dms/main.tf`:
   - `module "delivery"` (`../cdc-kinesis-delivery`), with
     `schema_definition = file("${path.module}/schemas/dms-raw.json")`, the partition column from T008,
     and `producer_role_arns` set to the DMS target role
@@ -300,7 +300,7 @@ submodule. This tier blocks every pipeline resource.
   - `aws_dms_certificate`, holding the RDS regional CA bundle fetched through the `http` data source from
     the documented trust-store URL. If the `http` provider isn't wanted, the root passes the bundle in
     instead; record which approach is used in the module README.
-- [ ] T029 Create `modules/cdc-dms/endpoints.tf`:
+- [X] T029 Create `modules/cdc-dms/endpoints.tf`:
   - Source `aws_dms_endpoint`: `engine_name = "aurora-postgresql"`, `secrets_manager_arn` and
     `secrets_manager_access_role_arn`, `ssl_mode = "verify-full"` with the certificate, the database name,
     and `postgres_settings`:
@@ -318,7 +318,7 @@ submodule. This tier blocks every pipeline resource.
     When `create_vpc_endpoints`, also set
     `extra_connection_attributes = "KinesisEndpointOverride=https://kinesis.<region>.amazonaws.com"`
     (T006).
-- [ ] T030 Create `modules/cdc-dms/task.tf` with the `aws_dms_replication_task`:
+- [X] T030 Create `modules/cdc-dms/task.tf` with the `aws_dms_replication_task`:
   - `migration_type`: `full-load-and-cdc`, or `cdc` when `initial_snapshot = false`
   - `start_replication_task = true`
   - `table_mappings` built with `jsonencode` from `var.tables`: selection rules, plus any transformations
@@ -330,7 +330,7 @@ submodule. This tier blocks every pipeline resource.
     - `FullLoadSettings.TargetTablePrepMode = "DO_NOTHING"`
   - `lifecycle.ignore_changes` on settings keys that DMS adds itself, if the provider shows a perpetual
     diff
-- [ ] T031 Create `modules/cdc-dms/slot.tf` with a destroy-time `terraform_data`. It uses the data API
+- [X] T031 Create `modules/cdc-dms/slot.tf` with a destroy-time `terraform_data`. It uses the data API
   (`aws rds-data execute-statement`, with the cluster ARN and master secret ARN passed in through
   `source`) to run `SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name =
   '<prefix>_dms' AND NOT active`, so the slot is dropped after the task is deleted (FR-021). Add
@@ -339,25 +339,25 @@ submodule. This tier blocks every pipeline resource.
 
 ### `debezium` producer (`modules/cdc-debezium`)
 
-- [ ] T032 [P] Create `modules/cdc-debezium/schemas/debezium-raw.json`, the Glue JSON Schema from Arch §3
+- [X] T032 [P] Create `modules/cdc-debezium/schemas/debezium-raw.json`, the Glue JSON Schema from Arch §3
   as finalized by T007/T008:
   - `before` and `after` are maps
   - `source` is a struct, with lowercase property names
   - `op` is an enum
   - `ts_ms` is a date-time string and the partition source
   - `transaction` is an optional struct
-- [ ] T033 [P] Create `modules/cdc-debezium/image.tf`:
+- [X] T033 [P] Create `modules/cdc-debezium/image.tf`:
   - `aws_ecr_pull_through_cache_rule`, with prefix `local.repository_prefix` and upstream `quay.io`, when
     `create_pull_through_cache_rule`
   - `aws_ecr_repository_creation_template`, with `applied_for = ["PULL_THROUGH_CACHE"]`, KMS encryption
     with the parent key, immutable tags and a lifecycle policy that keeps 5 images
   - `local.image_uri = "<account>.dkr.ecr.<region>.amazonaws.com/<prefix>/debezium/server:<tag>@<digest>"`
-- [ ] T034 Create `modules/cdc-debezium/main.tf`:
+- [X] T034 Create `modules/cdc-debezium/main.tf`:
   - `module "delivery"` (`../cdc-kinesis-delivery`), with the debezium schema, partition column `ts_ms`
     and the task role as producer
   - `aws_cloudwatch_log_group`, KMS-encrypted, with tier retention
   - `aws_ecs_cluster`, with `containerInsights` enabled for Production and MissionCritical only
-- [ ] T035 Create `modules/cdc-debezium/task.tf` with the `aws_ecs_task_definition`:
+- [X] T035 Create `modules/cdc-debezium/task.tf` with the `aws_ecs_task_definition`:
   - `FARGATE`, `awsvpc`, and `runtime_platform` (`LINUX`, `ARM64`, or `X86_64` per T007)
   - CPU and memory from locals; the task and execution roles
   - one container, `debezium-server`, with the image URI, `essential = true`, `awslogs` to the log group,
@@ -381,7 +381,7 @@ submodule. This tier blocks every pipeline resource.
     `DEBEZIUM_SOURCE_OFFSET_STORAGE_JDBC_CONNECTION_USER`/`_PASSWORD` to `<secret_arn>:username::` and
     `<secret_arn>:password::`
   - no plaintext credential anywhere
-- [ ] T036 Create `modules/cdc-debezium/service.tf`:
+- [X] T036 Create `modules/cdc-debezium/service.tf`:
   - `aws_ecs_service`: `desired_count = 1`, `launch_type = "FARGATE"`, the platform version `LATEST`
   - `deployment_minimum_healthy_percent = 0` and `deployment_maximum_percent = 100`, so no two tasks read
     the slot at once
@@ -389,18 +389,18 @@ submodule. This tier blocks every pipeline resource.
   - `network_configuration`: subnets, SG and `assign_public_ip = false`
   - `propagate_tags = "SERVICE"`
   - `wait_for_steady_state = false`
-- [ ] T037 Create `modules/cdc-debezium/schedule.tf` with an `aws_scheduler_schedule` named
+- [X] T037 Create `modules/cdc-debezium/schedule.tf` with an `aws_scheduler_schedule` named
   `<prefix>-cdc-debezium-redeploy`:
   - `schedule_expression = var.redeploy_schedule` and `flexible_time_window { mode = "OFF" }`
   - target `arn:aws:scheduler:::aws-sdk:ecs:updateService`, with input `{"Cluster": ..., "Service": ...,
     "ForceNewDeployment": true}` and the scheduler role (FR-027)
-- [ ] T038 [P] Create `modules/cdc-debezium/slot.tf`, the same destroy-time slot drop as T031, for slot
+- [X] T038 [P] Create `modules/cdc-debezium/slot.tf`, the same destroy-time slot drop as T031, for slot
   `<prefix>_debezium`, plus `DROP TABLE IF EXISTS debezium_cdc.offsets` so a later re-enable starts
   clean.
 
 ### Root wiring
 
-- [ ] T039 Create `cdc.tf`:
+- [X] T039 Create `cdc.tf`:
   - `module "cdc_dms"` (`count = local.cdc_pipeline == "dms" ? 1 : 0`) and `module "cdc_debezium"` (count
     likewise)
   - Pass the common inputs, `source` (cluster ID and ARN, writer endpoint, port, database,
@@ -410,7 +410,7 @@ submodule. This tier blocks every pipeline resource.
   - Set `cluster_ingress = false`, because the root owns that rule (T009).
   - `depends_on` the setup `terraform_data`, so the publication, grants and schema exist before the
     producer starts.
-- [ ] T040 Add the FR-012 outputs from Mod §1 to `outputs.tf`. They are null when `mode = "none"`.
+- [X] T040 Add the FR-012 outputs from Mod §1 to `outputs.tf`. They are null when `mode = "none"`.
   Pipeline values use `one(module.cdc_dms[*].x)`, with `coalesce` across both modules.
 
 **Checkpoint**: run `terraform validate` at the root and in all three submodules. Then run
@@ -424,23 +424,23 @@ stream, the channel and the producer, and no secret value in plan output.
 
 **Purpose**: alarms and the metrics they watch (FR-010, FR-016, FR-018)
 
-- [ ] T041 Add CDC alarms to `alarms.tf`, created when `cdc_enabled && local.cdc_alarms_enabled` and
+- [X] T041 Add CDC alarms to `alarms.tf`, created when `cdc_enabled && local.cdc_alarms_enabled` and
   routed to the module topic:
   - `OldestReplicationSlotLag` (writer instance) above 50% of the WAL cap
   - `TransactionLogsDiskUsage` above 75% of the WAL cap
-- [ ] T042 [P] Create `modules/cdc-kinesis-delivery/alarms.tf`, gated on `alarms.enabled`, with
+- [X] T042 [P] Create `modules/cdc-kinesis-delivery/alarms.tf`, gated on `alarms.enabled`, with
   `AWS/Kinesis` alarms on dimensions `ChannelName` and `StreamName`:
   - `DeliveryToIceberg.DataFreshness` maximum above 900 s for 3 periods
   - `DeliveryToIceberg.FailedRowCount` sum above 0
   - `DeliveryToIceberg.DLQDeliverySuccess` sum above 0
 
   Add the `alarms` input to the module.
-- [ ] T043 [P] Create `modules/cdc-dms/monitoring.tf`:
+- [X] T043 [P] Create `modules/cdc-dms/monitoring.tf`:
   - `aws_cloudwatch_metric_alarm`s on `AWS/DMS` `CDCLatencySource` and `CDCLatencyTarget`, above
     `latency_threshold_seconds` (default 300)
   - an `aws_dms_event_subscription` for replication-task `failure` and `state change` events, routed to
     the topic
-- [ ] T044 [P] Create `modules/cdc-debezium/monitoring.tf`:
+- [X] T044 [P] Create `modules/cdc-debezium/monitoring.tf`:
   - an `ECS/ContainerInsights` `RunningTaskCount` alarm below 1 for 5 minutes, only where Container
     Insights is on
   - for other tiers, an EventBridge rule on ECS task state change (`STOPPED` with a non-zero exit),
@@ -456,7 +456,7 @@ With `Development`, it must plan no alarms.
 
 ## Phase 5: Companion Submodules (Principle X)
 
-- [ ] T045 [P] Update `modules/deployer` using the `generate-deployer-module` skill and the deppolicy MCP
+- [X] T045 [P] Update `modules/deployer` using the `generate-deployer-module` skill and the deppolicy MCP
   server:
   - add a `cdc_modes` input (list of `dms`/`debezium`)
   - add the `cdc-common`, `cdc-dms` and `cdc-debezium` policy documents from Mod §5 in
@@ -465,7 +465,7 @@ With `Development`, it must plan no alarms.
     `iam:PassRole` for the channel, DMS, task, execution and scheduler roles, and the data API calls for
     the slot drop.
   - add outputs for the new policy ARNs
-- [ ] T046 [P] Update `modules/cost-estimation/variables.tf`, `main.tf` and `outputs.tf` using the
+- [X] T046 [P] Update `modules/cost-estimation/variables.tf`, `main.tf` and `outputs.tf` using the
   `generate-cost-estimation-module` skill. Add these inputs:
   - `cdc_mode`
   - `cdc_expected_change_gb_per_day` (default 1)
@@ -477,7 +477,7 @@ With `Development`, it must plan no alarms.
   Kinesis stream-hour, ingest, retention and channel delivery, Fargate ARM vCPU and GB, VPC endpoint
   hours × count × AZs, S3 Tables storage). Validate every filter in at least us-east-1, us-west-2 and
   eu-west-1 through the AWS MCP pricing API.
-- [ ] T047 Wire the new cost inputs in `cost-estimation.tf` from the resolved `cdc_*` locals. The writer
+- [X] T047 Wire the new cost inputs in `cost-estimation.tf` from the resolved `cdc_*` locals. The writer
   floor is priced only when `cdc_enabled` and compute is on-demand (FR-006, FR-032).
 
 **Checkpoint**: run `terraform validate` in `modules/deployer` and `modules/cost-estimation`. Then plan
@@ -487,14 +487,14 @@ With `Development`, it must plan no alarms.
 
 ## Phase 6: Examples & Tests
 
-- [ ] T048 [P] Create `examples/cdc-external/` (`main.tf`, `variables.tf`, `outputs.tf`, `versions.tf`,
+- [X] T048 [P] Create `examples/cdc-external/` (`main.tf`, `variables.tf`, `outputs.tf`, `versions.tf`,
   `README.md`): Development, `mode = "external"`, and one placeholder consumer SG created in the example.
-- [ ] T049 [P] Create `examples/cdc-dms/`: Development, an `aws_s3tables_table_bucket` created in the
+- [X] T049 [P] Create `examples/cdc-dms/`: Development, an `aws_s3tables_table_bucket` created in the
   example, `mode = "dms"`, `tables.schemas = ["public"]` and `remove_tables_on_destroy = true`.
-- [ ] T050 [P] Create `examples/cdc-debezium/`: the same as T049, with `mode = "debezium"`.
-- [ ] T051 [P] Add `cdc_config = { mode = "external", external_sources = { security_group_ids =
+- [X] T050 [P] Create `examples/cdc-debezium/`: the same as T049, with `mode = "debezium"`.
+- [X] T051 [P] Add `cdc_config = { mode = "external", external_sources = { security_group_ids =
   [<example SG>] } }` to `examples/complete/main.tf`, and document it in its README.
-- [ ] T052 [P] Add `tests/validation.tftest.hcl` cases that each expect a specific error:
+- [X] T052 [P] Add `tests/validation.tftest.hcl` cases that each expect a specific error:
   - an unknown mode
   - a pipeline mode without a bucket
   - `external` with a bucket
@@ -504,21 +504,21 @@ With `Development`, it must plan no alarms.
   - `0.0.0.0/0` in `external_sources`
   - a consumer user named `cdc_replicator`
   - `create_pull_through_cache_rule = false` without a prefix
-- [ ] T053 [P] Add `tests/environment_defaults.tftest.hcl` cases covering all six environment types for
+- [X] T053 [P] Add `tests/environment_defaults.tftest.hcl` cases covering all six environment types for
   `dms` and `debezium`. Assert the WAL cap, stream retention, DMS class and Multi-AZ, Debezium CPU and
   memory, alarm gating, Container Insights, and that `min_capacity` and `seconds_until_auto_pause` are
   unchanged from `mode = "none"` (FR-006).
-- [ ] T054 [P] Create `tests/cdc_debezium.tftest.hcl` (mock aws and awscc, real random). Assert that:
+- [X] T054 [P] Create `tests/cdc_debezium.tftest.hcl` (mock aws and awscc, real random). Assert that:
   - the task definition has no `PASSWORD` in `environment`, and does have the four `secrets` entries
   - `deployment_maximum_percent = 100` and `deployment_minimum_healthy_percent = 0`
   - the schedule targets `ecs:updateService` with `ForceNewDeployment`
   - the image URI uses the cache prefix and the pinned digest
-- [ ] T055 [P] Create `tests/cdc_dms.tftest.hcl` (mock aws and awscc). Assert:
+- [X] T055 [P] Create `tests/cdc_dms.tftest.hcl` (mock aws and awscc). Assert:
   - the `migration_type` toggle
   - `BatchApplyEnabled = false` and `FieldName = before_image`
   - `KinesisEndpointOverride` present only when endpoints are on
   - the target endpoint settings
-- [ ] T056 [P] Create `test/cdc_external_test.go`: plan-only Terratest on `examples/cdc-external`. Check
+- [X] T056 [P] Create `test/cdc_external_test.go`: plan-only Terratest on `examples/cdc-external`. Check
   the parameter group values, the publication in the rendered setup, the ingress rule, and no pipeline
   resources.
 - [ ] T057 [P] Create `test/cdc_dms_test.go`: plan-only Terratest on `examples/cdc-dms`, for the root call
@@ -527,9 +527,9 @@ With `Development`, it must plan no alarms.
   `cdc_raw_dms`.
 - [ ] T058 [P] Create `test/cdc_debezium_test.go`: the same checks as T057, for `examples/cdc-debezium`
   and `test/fixtures/cdc-debezium-standalone/`.
-- [ ] T059 [P] Create `test/cdc_none_test.go`. Plan `examples/defaults` and `examples/complete` with the
+- [X] T059 [P] Create `test/cdc_none_test.go`. Plan `examples/defaults` and `examples/complete` with the
   module's v0.1.0 inputs, and assert zero CDC resources and an unchanged parameter group (FR-001).
-- [ ] T060 Add `test-cdc-external`, `test-cdc-dms` and `test-cdc-debezium` targets to `Makefile`, add the
+- [X] T060 Add `test-cdc-external`, `test-cdc-dms` and `test-cdc-debezium` targets to `Makefile`, add the
   new examples to `check`, `plan-examples` and `destroy-examples`, and update `test/README.md`.
 
 **Checkpoint**: `make check`, `make test-unit` (`terraform test`, no AWS credentials) and `make test`
@@ -539,7 +539,7 @@ With `Development`, it must plan no alarms.
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T061 [P] Write the CDC section of the root `README.md`:
+- [X] T061 [P] Write the CDC section of the root `README.md`:
   - a mode table
   - the scale-to-zero floor and its monthly cost (FR-006)
   - the reboot behavior (FR-005)
@@ -549,11 +549,11 @@ With `Development`, it must plan no alarms.
   - the supported-region note
   - the AWS CLI runner requirement
   - a migration note on per-mode table names when switching modes
-- [ ] T062 [P] Add to `README.md` the per-mode column mapping and the `CREATE VIEW <namespace>.cdc_changes_v`
+- [X] T062 [P] Add to `README.md` the per-mode column mapping and the `CREATE VIEW <namespace>.cdc_changes_v`
   definitions for both modes (FR-016). The views give common names `source_schema`, `source_table`, `op`
   (`read`/`insert`/`update`/`delete`), `after`, `before`, `commit_ts`, `log_position` and `capture_ts`.
   Validate each view against a sample table created during T004/T005.
-- [ ] T063 [P] Write `modules/cdc-dms/README.md` and `modules/cdc-debezium/README.md`, covering:
+- [X] T063 [P] Write `modules/cdc-dms/README.md` and `modules/cdc-debezium/README.md`, covering:
   - standalone usage and the prerequisites for a non-module cluster (a user with `rds_replication`, a
     publication, the `debezium_cdc` schema)
   - runbooks from Arch §5:
@@ -562,11 +562,11 @@ With `Development`, it must plan no alarms.
     - channel recreation after schema or partition changes
     - a manual redeploy
     - upgrading the pinned DMS engine or Debezium image
-- [ ] T064 [P] Mark `modules/cdc-kinesis-delivery/README.md` internal. Document its inputs and outputs for
+- [X] T064 [P] Mark `modules/cdc-kinesis-delivery/README.md` internal. Document its inputs and outputs for
   maintainers, and the immutability of service-managed tables.
-- [ ] T065 Run `make docs` (terraform-docs) for the root module and the three new submodules, then
+- [X] T065 Run `make docs` (terraform-docs) for the root module and the three new submodules, then
   `make pre-commit` (fmt, validate, TFLint, docs). Fix every finding.
-- [ ] T066 Run Checkov on the root module and the new submodules. Keep only the skips listed in Plan
+- [X] T066 Run Checkov on the root module and the new submodules. Keep only the skips listed in Plan
   §Security and Plan §Compute (`CKV_AWS_18`, `CKV2_AWS_62` and, if T007 requires it, `CKV_AWS_336`), each
   with its reason inline.
 - [ ] T067 With user approval, run the quickstart.md §3 validation drills in a sandbox account against

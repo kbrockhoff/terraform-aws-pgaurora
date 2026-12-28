@@ -7,12 +7,43 @@ locals {
 
   # Static keys so for_each is known at plan time; split by concern to stay under the
   # 6,144 character managed policy limit
-  policy_documents = var.enabled ? {
-    main     = data.aws_iam_policy_document.main[0].json
-    database = data.aws_iam_policy_document.database[0].json
-    network  = data.aws_iam_policy_document.network[0].json
-    iam      = data.aws_iam_policy_document.iam[0].json
-  } : {}
+  policy_documents = var.enabled ? merge(
+    {
+      main     = data.aws_iam_policy_document.main[0].json
+      database = data.aws_iam_policy_document.database[0].json
+      network  = data.aws_iam_policy_document.network[0].json
+      iam      = data.aws_iam_policy_document.iam[0].json
+    },
+    local.cdc_enabled ? { cdc-common = data.aws_iam_policy_document.cdc_common[0].json } : {},
+    local.cdc_dms ? { cdc-dms = data.aws_iam_policy_document.cdc_dms[0].json } : {},
+    local.cdc_debezium ? { cdc-debezium = data.aws_iam_policy_document.cdc_debezium[0].json } : {},
+  ) : {}
+
+  # ---- Change data capture ----
+  cdc_modes    = distinct(var.cdc_modes)
+  cdc_enabled  = var.enabled && length(local.cdc_modes) > 0
+  cdc_dms      = var.enabled && contains(local.cdc_modes, "dms")
+  cdc_debezium = var.enabled && contains(local.cdc_modes, "debezium")
+
+  # Names the CDC submodules derive from name_prefix: <prefix>-cdc-<mode> for the stream, channel,
+  # schema registry, pipeline resources and their roles
+  cdc_base_names = [for m in local.cdc_modes : "${var.name_prefix}-cdc-${m}"]
+  cdc_dms_name   = "${var.name_prefix}-cdc-dms"
+  cdc_dbz_name   = "${var.name_prefix}-cdc-debezium"
+
+  kinesis_arn = "arn:${var.partition}:kinesis:${var.region}:${var.account_id}"
+  glue_arn    = "arn:${var.partition}:glue:${var.region}:${var.account_id}"
+  dms_arn     = "arn:${var.partition}:dms:${var.region}:${var.account_id}"
+  ecs_arn     = "arn:${var.partition}:ecs:${var.region}:${var.account_id}"
+  cdc_table_bucket_arns = length(var.cdc_table_bucket_arns) > 0 ? var.cdc_table_bucket_arns : [
+    "arn:${var.partition}:s3tables:${var.region}:${var.account_id}:bucket/*"
+  ]
+
+  # Managed policies DMS needs on its account-level service roles
+  dms_service_role_policy_arns = [
+    "arn:${var.partition}:iam::aws:policy/service-role/AmazonDMSCloudWatchLogsRole",
+    "arn:${var.partition}:iam::aws:policy/service-role/AmazonDMSVPCManagementRole",
+  ]
 
   attach_to_role = var.enabled && var.iam_role_name != ""
 

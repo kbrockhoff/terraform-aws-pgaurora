@@ -18,10 +18,13 @@ locals {
   # RDS Proxy bills a Serverless v2 cluster per ACU and a provisioned cluster per instance vCPU
   rds_proxy_serverless = var.aurora_compute_model == "serverless"
 
+  # The Serverless v2 price also covers the CDC writer floor
+  aurora_serverless_lookup = var.aurora_serverless_acu_hours > 0 || var.aurora_serverless_floor_acu_hours > 0
+
   # Lookups that ran; a lookup is skipped when its quantity is zero
   pricing_results = local.pricing_enabled ? merge(
     var.aurora_instance_hours > 0 ? { aurora_instance_hours = data.aws_pricing_product.aurora_instance_hours[0].result } : {},
-    var.aurora_serverless_acu_hours > 0 ? { aurora_serverless_acu_hours = data.aws_pricing_product.aurora_serverless_acu_hours[0].result } : {},
+    local.aurora_serverless_lookup ? { aurora_serverless_acu_hours = data.aws_pricing_product.aurora_serverless_acu_hours[0].result } : {},
     var.aurora_storage_gb > 0 ? { aurora_storage = data.aws_pricing_product.aurora_storage[0].result } : {},
     local.aurora_io_requests > 0 ? { aurora_io_requests = data.aws_pricing_product.aurora_io_requests[0].result } : {},
     var.aurora_backup_storage_gb > 0 ? { aurora_backup_storage = data.aws_pricing_product.aurora_backup_storage[0].result } : {},
@@ -33,6 +36,16 @@ locals {
     var.cloudwatch_log_ingestion_gb > 0 ? { cloudwatch_log_ingestion = data.aws_pricing_product.cloudwatch_log_ingestion[0].result } : {},
     var.cloudwatch_alarm_count > 0 ? { cloudwatch_alarms = data.aws_pricing_product.cloudwatch_alarms[0].result } : {},
     var.sns_requests > 0 ? { sns_requests = data.aws_pricing_product.sns_requests[0].result } : {},
+    var.dms_instance_hours > 0 ? { dms_instance_hours = data.aws_pricing_product.dms_instance_hours[0].result } : {},
+    var.dms_storage_gb > 0 ? { dms_storage = data.aws_pricing_product.dms_storage[0].result } : {},
+    var.kinesis_stream_hours > 0 ? { kinesis_stream_hours = data.aws_pricing_product.kinesis_stream_hours[0].result } : {},
+    var.kinesis_ingest_gb > 0 ? { kinesis_ingest = data.aws_pricing_product.kinesis_ingest[0].result } : {},
+    var.kinesis_extended_retention_gb_months > 0 ? { kinesis_extended_retention = data.aws_pricing_product.kinesis_extended_retention[0].result } : {},
+    var.kinesis_channel_processed_gb > 0 ? { kinesis_channel_processed = data.aws_pricing_product.kinesis_channel_processed[0].result } : {},
+    var.fargate_vcpu_hours > 0 ? { fargate_vcpu_hours = data.aws_pricing_product.fargate_vcpu_hours[0].result } : {},
+    var.fargate_memory_gb_hours > 0 ? { fargate_memory_gb_hours = data.aws_pricing_product.fargate_memory_gb_hours[0].result } : {},
+    var.vpc_endpoint_hours > 0 ? { vpc_endpoint_hours = data.aws_pricing_product.vpc_endpoint_hours[0].result } : {},
+    var.s3tables_storage_gb > 0 ? { s3tables_storage = data.aws_pricing_product.s3tables_storage[0].result } : {},
   ) : {}
 
   # us-east-1 on-demand prices in USD, used only when a result cannot be parsed
@@ -50,6 +63,16 @@ locals {
     cloudwatch_log_ingestion    = 0.50       # per GB ingested
     cloudwatch_alarms           = 0.10       # per standard alarm-month
     sns_requests                = 0.0000005  # per request beyond the free tier
+    dms_instance_hours          = 0.0372     # per instance-hour, dms.t3.small Single-AZ
+    dms_storage                 = 0.115      # per GB-month, Single-AZ
+    kinesis_stream_hours        = 0.04       # per on-demand stream-hour
+    kinesis_ingest              = 0.08       # per GB ingested, on-demand
+    kinesis_extended_retention  = 0.10       # per GB-month retained beyond 24 hours
+    kinesis_channel_processed   = 0.035      # per GB processed to S3 Tables, On-demand Standard
+    fargate_vcpu_hours          = 0.03238    # per vCPU-hour, ARM64
+    fargate_memory_gb_hours     = 0.00356    # per GB-hour, ARM64
+    vpc_endpoint_hours          = 0.01       # per interface endpoint-hour per AZ
+    s3tables_storage            = 0.0265     # per GB-month, first tier
   }
 
   # Paid price tiers of each product's on-demand offer. $0 free tiers are account-wide,
@@ -93,6 +116,17 @@ locals {
     cloudwatch_log_ingestion    = var.cloudwatch_log_ingestion_gb * local.unit_prices.cloudwatch_log_ingestion
     cloudwatch_alarms           = var.cloudwatch_alarm_count * local.unit_prices.cloudwatch_alarms
     sns_requests                = var.sns_requests * local.unit_prices.sns_requests
+    aurora_cdc_writer_floor     = var.aurora_serverless_floor_acu_hours * local.unit_prices.aurora_serverless_acu_hours
+    dms_instance_hours          = var.dms_instance_hours * local.unit_prices.dms_instance_hours
+    dms_storage                 = var.dms_storage_gb * local.unit_prices.dms_storage
+    kinesis_stream_hours        = var.kinesis_stream_hours * local.unit_prices.kinesis_stream_hours
+    kinesis_ingest              = var.kinesis_ingest_gb * local.unit_prices.kinesis_ingest
+    kinesis_extended_retention  = var.kinesis_extended_retention_gb_months * local.unit_prices.kinesis_extended_retention
+    kinesis_channel_processed   = var.kinesis_channel_processed_gb * local.unit_prices.kinesis_channel_processed
+    fargate_vcpu_hours          = var.fargate_vcpu_hours * local.unit_prices.fargate_vcpu_hours
+    fargate_memory_gb_hours     = var.fargate_memory_gb_hours * local.unit_prices.fargate_memory_gb_hours
+    vpc_endpoint_hours          = var.vpc_endpoint_hours * local.unit_prices.vpc_endpoint_hours
+    s3tables_storage            = var.s3tables_storage_gb * local.unit_prices.s3tables_storage
   }
 
   total_monthly_cost = sum(values(local.costs))

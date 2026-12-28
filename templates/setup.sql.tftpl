@@ -77,3 +77,25 @@ ALTER DEFAULT PRIVILEGES FOR ROLE ${g.creators} IN SCHEMA "${g.schema}" GRANT EX
 ${stmt}
 --;;
 %{ endfor ~}
+%{ if cdc != null ~}
+GRANT rds_replication TO "${cdc.username}";
+--;;
+DO $$ BEGIN IF EXISTS (SELECT FROM pg_catalog.pg_publication WHERE pubname = '${cdc.publication}' AND puballtables <> ${cdc.all}) THEN DROP PUBLICATION "${cdc.publication}"; END IF; END $$;
+--;;
+DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_catalog.pg_publication WHERE pubname = '${cdc.publication}') THEN CREATE PUBLICATION "${cdc.publication}"%{ if cdc.all } FOR ALL TABLES%{ endif }; END IF; END $$;
+--;;
+%{ if !cdc.all ~}
+ALTER PUBLICATION "${cdc.publication}" SET ${join(", ", concat([for s in cdc.schemas : "TABLES IN SCHEMA \"${s}\""], [for t in cdc.tables : "TABLE \"${split(".", t)[0]}\".\"${split(".", t)[1]}\""]))};
+--;;
+%{ endif ~}
+ALTER PUBLICATION "${cdc.publication}" SET (publish_via_partition_root = true);
+--;;
+%{ if cdc.bookkeeping_schema != null ~}
+GRANT "${cdc.username}", "${cdc.username}_clone" TO "${master_username}";
+--;;
+CREATE SCHEMA IF NOT EXISTS "${cdc.bookkeeping_schema}" AUTHORIZATION "${cdc.username}";
+--;;
+ALTER DEFAULT PRIVILEGES FOR ROLE "${cdc.username}", "${cdc.username}_clone" IN SCHEMA "${cdc.bookkeeping_schema}" GRANT ALL PRIVILEGES ON TABLES TO "${cdc.username}";
+--;;
+%{ endif ~}
+%{ endif ~}

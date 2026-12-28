@@ -1,6 +1,9 @@
 # Main AWS provider - uses the current region
 provider "aws" {}
 
+# Cloud Control provider for the CDC delivery channel; uses the same region
+provider "awscc" {}
+
 # Pricing provider - always uses us-east-1 where the AWS Pricing API is available
 provider "aws" {
   alias  = "pricing"
@@ -62,6 +65,13 @@ module "main" {
   alarms_config = {
     enabled          = true
     create_sns_topic = true
+  }
+
+  # Prepared for a change data capture tool run outside the module (see examples/cdc-dms and
+  # examples/cdc-debezium for module-managed pipelines)
+  cdc_config = {
+    mode             = "external"
+    external_sources = { security_group_ids = var.allowed_security_group_ids }
   }
 
   cost_estimation_config = var.cost_estimation_config

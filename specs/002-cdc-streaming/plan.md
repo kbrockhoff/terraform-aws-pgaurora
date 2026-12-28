@@ -504,6 +504,72 @@ specs/002-cdc-streaming/
 that can be used standalone (FR-003). Both call the internal `cdc-kinesis-delivery` submodule, so the
 delivery path is written and tested once.
 
+## Implementation Notes (2026-12-28, `/iac.implement`)
+
+What the generated code does differently from the sections above, and why. Sandbox spikes T004–T006 and
+drills T067 have not run (they need applies), so items marked *provisional* stay open until they do.
+
+**Spike S3 (Debezium image), done offline from the registry API.** `quay.io/debezium/server:3.8.0.Final`,
+index digest `sha256:84565bef40551caa68b4b595085243514b47d02e7ed045156a054bdcceb6f005` (linux/arm64 and
+linux/amd64). User `jboss`, entrypoint `/debezium/run.sh`, port 8080, base `ubi8/openjdk-21-runtime`. The
+image already contains the Kinesis sink, JDBC offset store, PostgreSQL connector and driver, Kafka Connect
+transforms and `curl` for the health check, so fallback F2 (custom image) is not needed. Still unverified
+at runtime: the environment-variable mapping of dynamic keys (F3), offset resume after a redeploy,
+credential rotation, and pull-through by digest.
+
+**DMS corrections (from the DMS documentation).**
+- DMS PostgreSQL sources support only `test_decoding` and `pglogical`, not `pgoutput`. The source endpoint
+  uses `test_decoding` (the provider spells it `test-decoding`).
+- DMS creates and names its own slot; `SlotName` only works with a pre-created slot plus a start position.
+  Destroy-time cleanup therefore drops inactive `test_decoding` slots in the database, not a named slot.
+- `CaptureDdls` needs event triggers an `rds_replication` user cannot create, so it is off.
+- The heartbeat writes to its own schema, `dms_cdc`, created by the initial SQL and owned by
+  `cdc_replicator`. It is excluded from table mappings.
+- Both endpoints are encrypted with the module key (`kms_key_arn`), found by Checkov.
+
+**Debezium adjustments.**
+- Heartbeat records are dropped before the sink with a `Filter` transform and a `TopicNameMatches`
+  predicate, so they never reach the raw table.
+- The offsets table lives in `debezium_cdc`, selected with `currentSchema` on the JDBC URL. The schema is
+  owned by `cdc_replicator`, and default privileges for both alternating users keep the table usable
+  after a rotation switches the username.
+
+**Raw schemas (provisional, spikes S1/S2).** `schemas/dms-raw.json` and `schemas/debezium-raw.json` type the
+row images as open objects, and DMS metadata keeps its hyphenated keys, with the partition source
+`metadata.timestamp`. How the channel types open objects, and whether it accepts hyphenated nested keys
+as a partition source, are what S1 and S2 must confirm; the README views follow the provisional layout.
+
+**Provider requirement.** The module now requires `hashicorp/awscc >= 1.112`. Existing consumers must add
+`provider "awscc" {}` even with mode `none`; the README's "Upgrading and providers" section says so. This
+is the only change mode `none` consumers see (no resources change).
+
+**Cost estimation.** New `cost_breakdown` keys: `aurora_cdc_writer_floor`, `dms_instance_hours`,
+`dms_storage`, `kinesis_stream_hours`, `kinesis_ingest`, `kinesis_extended_retention`,
+`kinesis_channel_processed`, `fargate_vcpu_hours`, `fargate_memory_gb_hours`, `vpc_endpoint_hours` and
+`s3tables_storage`, with one new assumption, `cost_estimation_config.cdc_change_gb_per_day` (default 1).
+Filters were validated in 35 regions. Kinesis channels have no price in mx-central-1, and DMS `c6i`/`r6i`
+classes are not sold in 9 regions. Development estimates from live plans: about $160 a month for `dms`
+and $208 for `debezium`, where interface endpoints (5 endpoints × 3 subnets) are the largest line.
+
+**Deployer.** New `cdc_modes` and `cdc_table_bucket_arns` inputs and three policies, `cdc-common` (5.6k
+characters), `cdc-dms` and `cdc-debezium`. Each mode policy carries its own channel role, to keep
+`cdc-common` under the size limit. With one pipeline a role holds 6 policies from this module. Not yet
+verified with a live apply as the deployer role.
+
+**Checkov skips beyond Plan §Security.** `CKV_AWS_382` (egress on 443 when the module creates no
+endpoints), `CKV_AWS_65` (Container Insights follows the tier), `CKV_AWS_297` (the schedule input holds
+no sensitive data), `CKV_AWS_336` (Debezium Server writes temporary files under `/tmp` and `/deployments`), `CKV2_AWS_5` in
+`examples/cdc-external` (stand-in security group), and `CKV_AWS_356`/`CKV_AWS_111` in the deployer
+(actions without resource-level support, and generated-ID ARNs). Each has its reason inline.
+
+**Tests.** The SQL (T022), validation (T052) and environment-default (T053) cases are in
+`tests/cdc.tftest.hcl` rather than spread across the existing files; `tests/cdc_dms.tftest.hcl` and
+`tests/cdc_debezium.tftest.hcl` test the submodules standalone with mock providers. The Terratest
+standalone fixtures of T057/T058 were not created (the mock tests cover standalone use), and
+`examples/complete` now uses mode `external`, so `TestTerraformCdcNone` plans `examples/defaults` only.
+Live read-only plans of `examples/cdc-external`, `cdc-dms` and `cdc-debezium` succeeded (24, 61 and 65
+resources).
+
 ## Complexity Tracking
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |

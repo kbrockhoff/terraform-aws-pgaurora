@@ -1,7 +1,7 @@
 # Terraform Brockhoff Module Makefile
 # Optimized for AI agents to reduce LLM calls and token usage
 
-.PHONY: help validate test clean format docs all status pre-commit lint check plan-examples destroy-examples test-unit test-proxy test-password-rotator
+.PHONY: help validate test clean format docs all status pre-commit lint check plan-examples destroy-examples test-unit test-proxy test-password-rotator test-cdc-external test-cdc-dms test-cdc-debezium
 
 # Default target
 .DEFAULT_GOAL := help
@@ -105,6 +105,21 @@ test-snapshot-restore: check-aws ## Run only snapshot-restore example test
 	@echo "$(CYAN)Running snapshot-restore test...$(RESET)"
 	@cd test && go test -v -timeout 15m -run TestTerraformSnapshotRestoreExample
 	@echo "$(GREEN)✓ Snapshot-restore test passed$(RESET)"
+
+test-cdc-external: check-aws ## Run only cdc-external example test
+	@echo "$(CYAN)Running cdc-external test...$(RESET)"
+	@cd test && go test -v -timeout 15m -run TestTerraformCdcExternalExample
+	@echo "$(GREEN)✓ CDC external test passed$(RESET)"
+
+test-cdc-dms: check-aws ## Run only cdc-dms example test
+	@echo "$(CYAN)Running cdc-dms test...$(RESET)"
+	@cd test && go test -v -timeout 15m -run TestTerraformCdcDmsExample
+	@echo "$(GREEN)✓ CDC DMS test passed$(RESET)"
+
+test-cdc-debezium: check-aws ## Run only cdc-debezium example test
+	@echo "$(CYAN)Running cdc-debezium test...$(RESET)"
+	@cd test && go test -v -timeout 15m -run TestTerraformCdcDebeziumExample
+	@echo "$(GREEN)✓ CDC Debezium test passed$(RESET)"
 
 test-enabled-false: check-aws ## Run only enabled=false test
 	@echo "$(CYAN)Running enabled=false test...$(RESET)"

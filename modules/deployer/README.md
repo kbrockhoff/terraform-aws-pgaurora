@@ -40,6 +40,13 @@ Leave `iam_role_name` empty to only create the policies and attach `policy_arns`
 | `main` | Caller identity, pricing, the module KMS key and alias, log groups, alarms, the alarm topic, password-user secrets and this cluster's RDS-managed master secret |
 | `database` | Cluster, instances, parameter and subnet groups, event subscriptions, snapshot restore, the Data API and the RDS Proxy submodule |
 | `network` | Security groups and rules, the monitoring, proxy and rotator IAM roles, and the password-rotator CloudFormation stack and Lambda function |
+| `cdc-common` | With `cdc_modes` set: Kinesis streams and channels (through Cloud Control for `awscc`), the Glue schema registry, S3 Tables namespaces, dead-letter buckets, VPC endpoints and `/aws/cdc/<name_prefix>/*` log groups |
+| `cdc-dms` | With `cdc_modes` containing `dms`: the DMS instance, task, endpoints, certificate, subnet group, event subscriptions and their roles |
+| `cdc-debezium` | With `cdc_modes` containing `debezium`: the ECS cluster, service and task definitions, the ECR pull-through cache rule and creation template, the redeploy schedule, the task-failure rule and their roles |
+
+Pass `cdc_modes = [var.cdc_config.mode]` for the `dms` and `debezium` modes, and nothing for `none` or
+`external`, which need no permissions beyond the four base policies. With a pipeline the role holds 6
+managed policies from this module (7 with both pipelines).
 
 ## Scope notes
 
@@ -74,6 +81,17 @@ Leave `iam_role_name` empty to only create the policies and attach `policy_arns`
   setup with the master secret. The pipeline can create `rds!cluster-*` secrets (RDS does this with the
   caller's permissions), but can read or change only the one whose `aws:rds:primaryDBClusterArn` tag is
   this cluster.
+
+- **CDC resources with generated IDs**: Kinesis channels, DMS instances, tasks, endpoints and
+  certificates are scoped to the account and region. Streams, schema registries, subnet groups, event
+  subscriptions, ECS, schedules, rules and dead-letter buckets use `<name_prefix>-cdc-<mode>` names, and VPC
+  endpoints their `Name` tags.
+- **S3 Tables**: namespace and table actions apply to `cdc_table_bucket_arns`, or to any table bucket in
+  the account and region when it is empty.
+- **DMS service roles**: `dms-vpc-role` and `dms-cloudwatch-logs-role` are account-wide names DMS requires.
+  The pipeline can create them and attach only the two AWS-managed DMS policies to them.
+- **The CDC policies have not been verified with a live apply** as the deployer role yet; the base policies
+  below have.
 
 These policies were verified with a live apply and destroy as the deployer role, covering the root module
 (password user, rotator, Data API setup) and the proxy submodule with a reader endpoint.
@@ -110,6 +128,8 @@ No modules.
 | <a name="input_account_id"></a> [account\_id](#input\_account\_id) | AWS account ID where the parent module is deployed | `string` | n/a | yes |
 | <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | Organization unique prefix to use for resource names. Must match the name\_prefix used when deploying the parent module. e.g. 'prod-usw2'. | `string` | n/a | yes |
 | <a name="input_region"></a> [region](#input\_region) | AWS region where the parent module is deployed | `string` | n/a | yes |
+| <a name="input_cdc_modes"></a> [cdc\_modes](#input\_cdc\_modes) | Change data capture pipelines the parent module deploys (cdc\_config.mode): any of dms and debezium. Each adds its policy, plus a shared cdc-common policy. Empty for modes none and external, which need no extra permissions. | `list(string)` | `[]` | no |
+| <a name="input_cdc_table_bucket_arns"></a> [cdc\_table\_bucket\_arns](#input\_cdc\_table\_bucket\_arns) | S3 table buckets the CDC pipelines write to (cdc\_config.table\_bucket\_arn). Empty allows any table bucket in the account and region. | `list(string)` | `[]` | no |
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources. | `bool` | `true` | no |
 | <a name="input_iam_role_name"></a> [iam\_role\_name](#input\_iam\_role\_name) | Name of an existing IAM role to attach the policies to, typically the role\_name output of terraform-aws-cicdrole. Leave empty to only create the policies. | `string` | `""` | no |
 | <a name="input_partition"></a> [partition](#input\_partition) | AWS partition | `string` | `"aws"` | no |

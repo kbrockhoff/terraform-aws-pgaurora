@@ -19,12 +19,15 @@ consistent naming and tagging.
   run idempotently from Terraform.
 - **Extensions**: install `pgvector`, PostGIS, `pg_stat_statements` and others from an allowlist.
 - **Snapshot restore**: create the cluster from an Aurora PostgreSQL cluster snapshot.
+- **Change data capture**: prepare the cluster for a CDC tool you run (`external`), or stream every change
+  to an Iceberg table in your S3 table bucket through AWS DMS (`dms`) or Debezium Server (`debezium`).
 - **Security by default**: a customer-managed KMS key for storage, secrets, logs and Performance Insights;
   TLS required (`rds.force_ssl = 1`); no ingress unless you list consumers; optional pgAudit logging.
 - **Observability**: postgresql log export, Enhanced Monitoring, Performance Insights, metric alarms and
   availability notifications (failover, failure, maintenance, recovery).
 - **Submodules**: [`modules/proxy`](modules/proxy) (RDS Proxy, IAM auth),
-  [`modules/password-rotator`](modules/password-rotator), [`modules/deployer`](modules/deployer) (CI/CD
+  [`modules/password-rotator`](modules/password-rotator), [`modules/cdc-dms`](modules/cdc-dms),
+  [`modules/cdc-debezium`](modules/cdc-debezium), [`modules/deployer`](modules/deployer) (CI/CD
   least-privilege policies) and `modules/cost-estimation`.
 
 ## Usage
@@ -230,6 +233,107 @@ module "proxy" {
 Clients that connect through the proxy need `rds-db:connect` on the proxy-scoped ARNs in the proxy module's
 `client_connect_arns` output; `app_user_connect_arns` authorizes direct cluster connections only.
 
+## Change data capture
+
+`cdc_config.mode` selects one of four modes:
+
+| Mode | What the module adds |
+|---|---|
+| `none` (default) | Nothing. Upgrading from v0.1 changes no resources. |
+| `external` | Logical replication, a rotated `cdc_replicator` user with `rds_replication`, a publication, and PostgreSQL ingress for `external_sources` only. You run the CDC tool. |
+| `dms` | `external`'s database setup plus [`modules/cdc-dms`](modules/cdc-dms): an AWS DMS instance and task writing to a Kinesis stream, delivered by a Kinesis channel into `<namespace>.cdc_raw_dms` in your table bucket. |
+| `debezium` | `external`'s database setup plus [`modules/cdc-debezium`](modules/cdc-debezium): one Debezium Server task on ECS Fargate writing to a Kinesis stream, delivered into `<namespace>.cdc_raw_debezium`. |
+
+```hcl
+cdc_config = {
+  mode             = "debezium"
+  table_bucket_arn = aws_s3tables_table_bucket.lake.arn # same account and region as the cluster
+  tables           = { schemas = ["public", "sales"], tables = ["audit.events"] } # or { all = true }
+}
+```
+
+What applies in every mode but `none`:
+
+- **Scale to zero becomes a 0.5 ACU floor.** Aurora does not pause a Serverless v2 writer while logical
+  replication is on, so the writer idles at its minimum (0.5 ACU) instead. The cost
+  estimate prices this as `aurora_cdc_writer_floor`.
+- **Turning CDC on or off reboots the writer.** `rds.logical_replication` is a static parameter. The module
+  sets it with `apply_method = "pending-reboot"`; plan a reboot in a maintenance window, or the change
+  takes effect at the next one. Consumers cannot override it through `cluster_parameters`.
+- **A WAL cap protects the cluster.** `max_slot_wal_keep_size` (`wal_keep_size_gb`, 10 GiB for
+  Development, 200 GiB for Production) stops an abandoned slot from filling storage. A slot that falls
+  further behind is invalidated and the pipeline must be resynchronized. Production tiers alarm on slot
+  lag at half the cap and on transaction log usage.
+- **Credentials rotate.** The `cdc_replicator` secret uses the alternating-users rotation of other
+  password users, so its username switches between `cdc_replicator` and `cdc_replicator_clone`. Read
+  both fields from the secret on every connection.
+- **The publication is `<name_prefix with _>_cdc`.** Listed schemas use `TABLES IN SCHEMA`, so new tables
+  in them are captured without a change. Partitioned tables publish through the root
+  (`publish_via_partition_root`).
+
+### Raw tables
+
+Each pipeline writes one append-only Iceberg table (S3 Tables streaming table, ZSTD Parquet, partitioned
+by hour of capture time). The table is created on the first delivery, about 5 minutes
+(`data_freshness_seconds`) after the first change, so it is not visible right after apply. Records that
+fail delivery land in the dead-letter bucket (`cdc_dlq_bucket_name`), and an alarm fires on them.
+Row images are stored as maps keyed by column name, so column changes on source tables never break the
+pipeline.
+
+| Field | `cdc_raw_dms` column | `cdc_raw_debezium` column |
+|---|---|---|
+| Source schema / table | `metadata."schema-name"`, `metadata."table-name"` | `source.schema`, `source.table` |
+| Operation | `metadata.operation`: `load`, `insert`, `update`, `delete` | `op`: `r`, `c`, `u`, `d` |
+| Row after | `data` | `after` (null for deletes) |
+| Row before | `before_image` (updates and deletes) | `before` (with `REPLICA IDENTITY FULL`, else key only) |
+| Commit time | `metadata."commit-timestamp"` | `source.ts_ms` (epoch ms) |
+| Log position | `metadata."stream-position"`, `metadata."transaction-record-id"` | `source.lsn`, `source.txId` |
+| Capture time (partition) | `metadata.timestamp` | `ts_ms` (ISO-8601) |
+
+The views below project either table onto the same names and Debezium-style operation codes, so
+downstream jobs can be written once. Create the one for your mode in Athena, in the S3 Tables catalog:
+
+```sql
+-- dms
+CREATE OR REPLACE VIEW cdc_changes_v AS
+SELECT metadata."schema-name"                                   AS source_schema,
+       metadata."table-name"                                    AS source_table,
+       CASE metadata.operation WHEN 'load' THEN 'r' WHEN 'insert' THEN 'c'
+                               WHEN 'update' THEN 'u' WHEN 'delete' THEN 'd' END AS op,
+       data                                                     AS row_after,
+       before_image                                             AS row_before,
+       from_iso8601_timestamp(metadata."commit-timestamp")      AS committed_at,
+       metadata."stream-position"                               AS log_position,
+       from_iso8601_timestamp(metadata.timestamp)               AS captured_at
+FROM cdc_raw_dms
+WHERE metadata."record-type" = 'data';
+
+-- debezium
+CREATE OR REPLACE VIEW cdc_changes_v AS
+SELECT source.schema                                    AS source_schema,
+       source.table                                     AS source_table,
+       op,
+       after                                            AS row_after,
+       before                                           AS row_before,
+       from_unixtime(source.ts_ms / 1000e0)             AS committed_at,
+       CAST(source.lsn AS varchar)                      AS log_position,
+       from_iso8601_timestamp(ts_ms)                    AS captured_at
+FROM cdc_raw_debezium;
+```
+
+`log_position` orders changes within one pipeline only; DMS and Debezium positions are not comparable.
+
+### Upgrading and providers
+
+The pipeline modes manage the Kinesis channel with the `hashicorp/awscc` provider, so the module now
+requires it (`>= 1.112`). Configure it next to `aws`, in the same region, as every example does:
+
+```hcl
+provider "awscc" {}
+```
+
+Mode `none` creates no `awscc` resources, but Terraform still asks for the provider at `init`.
+
 ## Bringing your own KMS key
 
 With `encryption_config = { create_kms_key = false, kms_key_id = "<key ARN>", kms_key_deletion_window_days = 14 }`
@@ -245,6 +349,10 @@ With `encryption_config = { create_kms_key = false, kms_key_id = "<key ARN>", km
   `/aws/lambda/<name_prefix>-pwrotator` log groups
 - `sns.amazonaws.com`, `cloudwatch.amazonaws.com` and `events.rds.amazonaws.com`: `Decrypt` and
   `GenerateDataKey*`, for the encrypted alarm topic
+- with a CDC pipeline: use through `kinesis`, `dms`, `ecr`, `s3` and `s3tables` (`kms:ViaService`) by the
+  account's principals, the `maintenance.s3tables.amazonaws.com` principal for table compaction, the
+  `/aws/cdc/<name_prefix>/*` log groups, and `dms.amazonaws.com` or `events.amazonaws.com` publishing to
+  the alarm topic
 
 The module's own key policy (`kms.tf`) is a working reference.
 
@@ -253,7 +361,11 @@ The module's own key policy (`kms.tf`) is a working reference.
 The cluster is placed in the subnets tagged `<networktags_name> = "database"` (default tag key
 `NetworkTags`), or in `network_config.subnet_ids`. The subnets must span at least 2 Availability Zones, or
 3 when there are 2 or more readers. The cluster security group has no ingress rules except those for
-`network_config.allowed_security_group_ids` and `allowed_cidr_blocks`, the proxy and the rotation function.
+`network_config.allowed_security_group_ids` and `allowed_cidr_blocks`, the proxy, the rotation function,
+`cdc_config.external_sources` (mode `external`) and the CDC pipeline's security group (modes `dms` and
+`debezium`). The pipelines reach AWS APIs through interface endpoints they create in the cluster subnets
+(`cdc_config.create_vpc_endpoints`, on by default); turn that off when the VPC already has them or routes
+through a NAT gateway.
 
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
@@ -262,6 +374,7 @@ The cluster is placed in the subnets tagged `<networktags_name> = "database"` (d
 | ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.11 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.50, < 7.0 |
+| <a name="requirement_awscc"></a> [awscc](#requirement\_awscc) | >= 1.112, < 2.0 |
 | <a name="requirement_random"></a> [random](#requirement\_random) | >= 3.7, < 4.0 |
 
 ## Providers
@@ -275,6 +388,8 @@ The cluster is placed in the subnets tagged `<networktags_name> = "database"` (d
 
 | Name | Source | Version |
 | ---- | ------ | ------- |
+| <a name="module_cdc_debezium"></a> [cdc\_debezium](#module\_cdc\_debezium) | ./modules/cdc-debezium | n/a |
+| <a name="module_cdc_dms"></a> [cdc\_dms](#module\_cdc\_dms) | ./modules/cdc-dms | n/a |
 | <a name="module_password_rotator"></a> [password\_rotator](#module\_password\_rotator) | ./modules/password-rotator | n/a |
 | <a name="module_pricing"></a> [pricing](#module\_pricing) | ./modules/cost-estimation | n/a |
 
@@ -284,6 +399,7 @@ The cluster is placed in the subnets tagged `<networktags_name> = "database"` (d
 | ---- | ---- |
 | [aws_cloudwatch_log_group.postgresql](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_log_group) | resource |
 | [aws_cloudwatch_metric_alarm.acu](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
+| [aws_cloudwatch_metric_alarm.cdc](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
 | [aws_cloudwatch_metric_alarm.connections](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
 | [aws_cloudwatch_metric_alarm.cpu](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
 | [aws_cloudwatch_metric_alarm.local_storage](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
@@ -307,6 +423,9 @@ The cluster is placed in the subnets tagged `<networktags_name> = "database"` (d
 | [aws_security_group.cluster](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/security_group) | resource |
 | [aws_sns_topic.alarms](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/sns_topic) | resource |
 | [aws_sns_topic_policy.alarms](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/sns_topic_policy) | resource |
+| [aws_vpc_security_group_ingress_rule.cdc_from_cidr_blocks](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule) | resource |
+| [aws_vpc_security_group_ingress_rule.cdc_from_pipeline](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule) | resource |
+| [aws_vpc_security_group_ingress_rule.cdc_from_security_groups](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule) | resource |
 | [aws_vpc_security_group_ingress_rule.from_cidr_blocks](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule) | resource |
 | [aws_vpc_security_group_ingress_rule.from_password_rotator](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule) | resource |
 | [aws_vpc_security_group_ingress_rule.from_security_groups](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule) | resource |
@@ -318,9 +437,10 @@ The cluster is placed in the subnets tagged `<networktags_name> = "database"` (d
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | Organization unique prefix to use for resource names. Designed to be generated by terraform-external-context module. Used as the cluster identifier. | `string` | n/a | yes |
 | <a name="input_alarms_config"></a> [alarms\_config](#input\_alarms\_config) | Metric alarms and availability notifications. enabled = null takes the environment default (on for Production and MissionCritical). Thresholds are optional overrides. | <pre>object({<br/>    enabled                  = optional(bool)<br/>    create_sns_topic         = optional(bool, true)<br/>    sns_topic_arn            = optional(string, "")<br/>    cpu_percent              = optional(number, 80)<br/>    acu_percent              = optional(number, 90)<br/>    freeable_memory_bytes    = optional(number, 268435456)<br/>    free_local_storage_bytes = optional(number, 2147483648)<br/>    replica_lag_ms           = optional(number, 2000)<br/>    connections_band_width   = optional(number, 2)<br/>  })</pre> | `{}` | no |
+| <a name="input_cdc_config"></a> [cdc\_config](#input\_cdc\_config) | Change data capture. mode selects what the module provisions:<br/>- "none" (default): nothing changes.<br/>- "external": the cluster is prepared for logical replication (parameters, a cdc\_replicator user with<br/>  rds\_replication, a publication, slot alarms) for a CDC tool you run yourself.<br/>- "dms": "external" plus the cdc-dms submodule (DMS replication instance and task, Kinesis stream and<br/>  channel) writing raw change records to an Iceberg streaming table in table\_bucket\_arn.<br/>- "debezium": "external" plus the cdc-debezium submodule (Debezium Server on ECS Fargate, Kinesis<br/>  stream and channel) writing to an Iceberg streaming table in table\_bucket\_arn.<br/>With logical replication on, Aurora keeps Serverless v2 writers at 0.5 ACU instead of pausing.<br/>Attributes:<br/>- table\_bucket\_arn: S3 table bucket for the raw table. Required for dms and debezium, rejected otherwise.<br/>- tables: what to capture. schemas (default ["public"]) and tables ("schema.table"), or all = true.<br/>- initial\_snapshot: emit the existing rows before streaming changes.<br/>- wal\_keep\_size\_gb: WAL kept for a lagging slot before it is invalidated. Null uses the environment<br/>  default (10 GiB Baseline, 50 GiB UAT, 200 GiB Production and MissionCritical).<br/>- external\_sources: security groups and CIDR blocks admitted on the database port (external only).<br/>- namespace, table\_name: where the raw table is written. Defaults: name\_prefix with - changed to \_,<br/>  and cdc\_raw\_<mode>.<br/>- data\_freshness\_seconds: delivery buffering window, 300 to 900.<br/>- stream\_retention\_hours: Kinesis retention. Null uses the environment default (24 h Baseline, 7 days otherwise).<br/>- subscriber\_principal\_arns: IAM principals allowed to read the stream.<br/>- create\_vpc\_endpoints: create interface endpoints for the pipeline. Set false when the VPC already<br/>  has them or routes through NAT.<br/>- remove\_tables\_on\_destroy: delete the raw table when the pipeline is destroyed.<br/>CDC alarms follow alarms\_config.enabled and go to the module's alarm topic.<br/>- dms: instance\_class, multi\_az, create\_dms\_service\_roles (the account-level dms-vpc-role and<br/>  dms-cloudwatch-logs-role; set false when they already exist).<br/>- debezium: image\_tag, cpu, memory, create\_pull\_through\_cache\_rule, image\_repository\_prefix,<br/>  redeploy\_schedule. | <pre>object({<br/>    mode             = optional(string, "none")<br/>    table_bucket_arn = optional(string)<br/>    tables = optional(object({<br/>      schemas = optional(list(string), ["public"])<br/>      tables  = optional(list(string), [])<br/>      all     = optional(bool, false)<br/>    }), {})<br/>    initial_snapshot = optional(bool, true)<br/>    wal_keep_size_gb = optional(number)<br/>    external_sources = optional(object({<br/>      security_group_ids = optional(list(string), [])<br/>      cidr_blocks        = optional(list(string), [])<br/>    }), {})<br/>    namespace                 = optional(string)<br/>    table_name                = optional(string)<br/>    data_freshness_seconds    = optional(number, 300)<br/>    stream_retention_hours    = optional(number)<br/>    subscriber_principal_arns = optional(list(string), [])<br/>    create_vpc_endpoints      = optional(bool, true)<br/>    remove_tables_on_destroy  = optional(bool, false)<br/>    dms = optional(object({<br/>      instance_class           = optional(string)<br/>      multi_az                 = optional(bool)<br/>      create_dms_service_roles = optional(bool, true)<br/>    }), {})<br/>    debezium = optional(object({<br/>      image_tag                      = optional(string)<br/>      image_digest                   = optional(string)<br/>      cpu                            = optional(number)<br/>      memory                         = optional(number)<br/>      create_pull_through_cache_rule = optional(bool, true)<br/>      image_repository_prefix        = optional(string)<br/>      redeploy_schedule              = optional(string, "rate(7 days)")<br/>    }), {})<br/>  })</pre> | `{}` | no |
 | <a name="input_cluster_config"></a> [cluster\_config](#input\_cluster\_config) | Cluster settings. Attributes left null take the environment\_type default.<br/>- engine\_version: PostgreSQL major ("15", "16", "17") or full version ("16.6"). Default "17".<br/>- size\_category: 8G, 32G, 128G or 256G. Selects serverless capacity and provisioned instance class.<br/>- compute\_model: "serverless" or "provisioned".<br/>- instance\_class, min\_capacity, max\_capacity: explicit overrides of the size category mapping.<br/>- reader\_count: number of readers (0-15).<br/>- io\_optimized: use the I/O-Optimized storage billing mode instead of Standard.<br/>- database\_name: initial database to create. Ignored when restoring from a snapshot.<br/>- snapshot\_identifier: ID or ARN of a cluster snapshot to create the cluster from.<br/>- master\_password\_rotation\_days: schedule for the RDS-managed master secret. Null keeps the RDS default.<br/>- cluster\_parameters, instance\_parameters: extra parameter group settings. rds.force\_ssl cannot be overridden. | <pre>object({<br/>    engine_version                = optional(string, "17")<br/>    size_category                 = optional(string, "8G")<br/>    compute_model                 = optional(string)<br/>    instance_class                = optional(string)<br/>    min_capacity                  = optional(number)<br/>    max_capacity                  = optional(number)<br/>    reader_count                  = optional(number)<br/>    io_optimized                  = optional(bool, false)<br/>    database_name                 = optional(string)<br/>    snapshot_identifier           = optional(string)<br/>    deletion_protection           = optional(bool)<br/>    apply_immediately             = optional(bool)<br/>    preferred_backup_window       = optional(string, "07:00-08:00")<br/>    preferred_maintenance_window  = optional(string, "sun:08:30-sun:09:30")<br/>    allow_major_version_upgrade   = optional(bool, false)<br/>    master_password_rotation_days = optional(number)<br/>    cluster_parameters = optional(list(object({<br/>      name         = string<br/>      value        = string<br/>      apply_method = optional(string, "pending-reboot")<br/>    })), [])<br/>    instance_parameters = optional(list(object({<br/>      name         = string<br/>      value        = string<br/>      apply_method = optional(string, "pending-reboot")<br/>    })), [])<br/>  })</pre> | `{}` | no |
 | <a name="input_compliance_config"></a> [compliance\_config](#input\_compliance\_config) | Opt-in compliance controls.<br/>- audit\_logging\_enabled: enable pgAudit session logging of DDL and role changes (pgaudit.log = ddl,role), exported to CloudWatch Logs. Object auditing uses the rds\_pgaudit role.<br/>- log\_retention\_days: override the environment default log retention.<br/>- backup\_retention\_days: override the environment default backup retention (the only backup retention override). | <pre>object({<br/>    audit_logging_enabled = optional(bool, false)<br/>    log_retention_days    = optional(number)<br/>    backup_retention_days = optional(number)<br/>  })</pre> | `{}` | no |
-| <a name="input_cost_estimation_config"></a> [cost\_estimation\_config](#input\_cost\_estimation\_config) | Configuration object for monthly cost estimation. Usage the configuration does not determine<br/>is set by these assumptions:<br/>- expected\_storage\_gb: average cluster storage in GB.<br/>- expected\_io\_requests\_per\_month: storage I/O requests, billed only with Aurora Standard.<br/>- backup\_daily\_change\_ratio: share of storage changed per day; backups beyond the free<br/>  allowance (100% of storage) are estimated as storage x ratio x (retention days - 1).<br/>- serverless\_average\_acu: average ACUs per Serverless v2 instance. Null uses the minimum<br/>  capacity, or 0.5 ACU when the minimum is 0.<br/>- serverless\_active\_hours: hours per month Serverless v2 instances run. Null uses 730, or<br/>  160 when the cluster can pause (minimum capacity 0 and no RDS Proxy, which keeps<br/>  instances from pausing).<br/>- log\_ingestion\_gb: CloudWatch Logs ingestion per month (PostgreSQL logs and Enhanced<br/>  Monitoring).<br/>- rds\_proxy\_enabled: include an RDS Proxy from the proxy submodule in front of the cluster. | <pre>object({<br/>    enabled                        = bool<br/>    expected_storage_gb            = optional(number, 20)<br/>    expected_io_requests_per_month = optional(number, 10000000)<br/>    backup_daily_change_ratio      = optional(number, 0.05)<br/>    serverless_average_acu         = optional(number)<br/>    serverless_active_hours        = optional(number)<br/>    log_ingestion_gb               = optional(number, 1)<br/>    rds_proxy_enabled              = optional(bool, false)<br/>  })</pre> | <pre>{<br/>  "enabled": true<br/>}</pre> | no |
+| <a name="input_cost_estimation_config"></a> [cost\_estimation\_config](#input\_cost\_estimation\_config) | Configuration object for monthly cost estimation. Usage the configuration does not determine<br/>is set by these assumptions:<br/>- expected\_storage\_gb: average cluster storage in GB.<br/>- expected\_io\_requests\_per\_month: storage I/O requests, billed only with Aurora Standard.<br/>- backup\_daily\_change\_ratio: share of storage changed per day; backups beyond the free<br/>  allowance (100% of storage) are estimated as storage x ratio x (retention days - 1).<br/>- serverless\_average\_acu: average ACUs per Serverless v2 instance. Null uses the minimum<br/>  capacity, or 0.5 ACU when the minimum is 0.<br/>- serverless\_active\_hours: hours per month Serverless v2 instances run. Null uses 730, or<br/>  160 when the cluster can pause (minimum capacity 0 and no RDS Proxy, which keeps<br/>  instances from pausing).<br/>- log\_ingestion\_gb: CloudWatch Logs ingestion per month (PostgreSQL logs and Enhanced<br/>  Monitoring).<br/>- rds\_proxy\_enabled: include an RDS Proxy from the proxy submodule in front of the cluster.<br/>- cdc\_change\_gb\_per\_day: change records produced per day by the dms or debezium pipeline, in<br/>  GB. It sets Kinesis ingest, channel processing, retention beyond 24 hours, and the raw<br/>  table's growth (one month of changes). | <pre>object({<br/>    enabled                        = bool<br/>    expected_storage_gb            = optional(number, 20)<br/>    expected_io_requests_per_month = optional(number, 10000000)<br/>    backup_daily_change_ratio      = optional(number, 0.05)<br/>    serverless_average_acu         = optional(number)<br/>    serverless_active_hours        = optional(number)<br/>    log_ingestion_gb               = optional(number, 1)<br/>    rds_proxy_enabled              = optional(bool, false)<br/>    cdc_change_gb_per_day          = optional(number, 1)<br/>  })</pre> | <pre>{<br/>  "enabled": true<br/>}</pre> | no |
 | <a name="input_data_tags"></a> [data\_tags](#input\_data\_tags) | Additional tags to apply specifically to data storage resources beyond the common tags (usually generated by terraform-external-context). | `map(string)` | `{}` | no |
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources | `bool` | `true` | no |
 | <a name="input_encryption_config"></a> [encryption\_config](#input\_encryption\_config) | Configuration object for encryption settings and KMS key management. kms\_key\_id must be a key ARN when create\_kms\_key is false. kms\_key\_deletion\_window\_days applies when environment\_type is None. | <pre>object({<br/>    create_kms_key               = bool<br/>    kms_key_id                   = string<br/>    kms_key_deletion_window_days = number<br/>  })</pre> | <pre>{<br/>  "create_kms_key": true,<br/>  "kms_key_deletion_window_days": 14,<br/>  "kms_key_id": ""<br/>}</pre> | no |
@@ -341,6 +461,19 @@ The cluster is placed in the subnets tagged `<networktags_name> = "database"` (d
 | <a name="output_alarm_topic_arn"></a> [alarm\_topic\_arn](#output\_alarm\_topic\_arn) | ARN of the SNS topic receiving alarms and availability notifications. Empty when alarms are off. |
 | <a name="output_alarm_topic_name"></a> [alarm\_topic\_name](#output\_alarm\_topic\_name) | Name of the SNS topic created by the module. Empty when a topic was supplied or alarms are off. |
 | <a name="output_app_user_connect_arns"></a> [app\_user\_connect\_arns](#output\_app\_user\_connect\_arns) | Map of IAM-auth app user name to the rds-db:connect resource ARN to grant to its IAM role |
+| <a name="output_cdc_dlq_bucket_name"></a> [cdc\_dlq\_bucket\_name](#output\_cdc\_dlq\_bucket\_name) | Bucket receiving change records the channel could not deliver (dms and debezium) |
+| <a name="output_cdc_log_group_name"></a> [cdc\_log\_group\_name](#output\_cdc\_log\_group\_name) | Log group of the pipeline: the Debezium task, or the delivery channel for dms (DMS task logs are in dms-tasks-<instance>) |
+| <a name="output_cdc_mode"></a> [cdc\_mode](#output\_cdc\_mode) | Active change data capture mode: none, external, dms or debezium |
+| <a name="output_cdc_pipeline_id"></a> [cdc\_pipeline\_id](#output\_cdc\_pipeline\_id) | DMS replication task ARN or ECS service ARN of the change producer |
+| <a name="output_cdc_pipeline_security_group_id"></a> [cdc\_pipeline\_security\_group\_id](#output\_cdc\_pipeline\_security\_group\_id) | Security group of the pipeline (dms and debezium) |
+| <a name="output_cdc_publication_name"></a> [cdc\_publication\_name](#output\_cdc\_publication\_name) | Publication covering the captured tables |
+| <a name="output_cdc_replication_secret_arn"></a> [cdc\_replication\_secret\_arn](#output\_cdc\_replication\_secret\_arn) | ARN of the rotated secret holding the replication user's credentials (username, password, host, port, dbname) |
+| <a name="output_cdc_replication_username"></a> [cdc\_replication\_username](#output\_cdc\_replication\_username) | Database user with the rds\_replication role. After a rotation the secret may hold its alternate, <name>\_clone. |
+| <a name="output_cdc_source_endpoint"></a> [cdc\_source\_endpoint](#output\_cdc\_source\_endpoint) | Writer endpoint and port to replicate from. Logical replication only works against the writer. |
+| <a name="output_cdc_stream_arn"></a> [cdc\_stream\_arn](#output\_cdc\_stream\_arn) | ARN of the Kinesis change stream (dms and debezium) |
+| <a name="output_cdc_stream_name"></a> [cdc\_stream\_name](#output\_cdc\_stream\_name) | Name of the Kinesis change stream (dms and debezium) |
+| <a name="output_cdc_table_name"></a> [cdc\_table\_name](#output\_cdc\_table\_name) | Name of the raw change table, created by the channel on first delivery (dms and debezium) |
+| <a name="output_cdc_table_namespace"></a> [cdc\_table\_namespace](#output\_cdc\_table\_namespace) | Table bucket namespace of the raw change table (dms and debezium) |
 | <a name="output_cluster_arn"></a> [cluster\_arn](#output\_cluster\_arn) | ARN of the Aurora PostgreSQL cluster |
 | <a name="output_cluster_id"></a> [cluster\_id](#output\_cluster\_id) | Identifier of the Aurora PostgreSQL cluster |
 | <a name="output_cluster_resource_id"></a> [cluster\_resource\_id](#output\_cluster\_resource\_id) | Region-unique, immutable resource ID of the cluster, used in rds-db:connect IAM policies |

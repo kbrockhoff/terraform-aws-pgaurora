@@ -29,6 +29,12 @@ locals {
     "arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/rds/cluster/${local.cluster_identifier}/*",
     "arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/rds/proxy/${local.name_prefix}-proxy",
     "arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/${local.name_prefix}-pwrotator",
+    "arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/cdc/${local.name_prefix}/*",
+  ]
+
+  # Services the CDC pipelines use the key through, on behalf of principals in this account
+  kms_cdc_via_services = local.cdc_pipeline == null ? [] : [
+    for s in ["kinesis", "dms", "ecr", "s3", "s3tables"] : "${s}.${local.region}.${local.dns_suffix}"
   ]
 }
 
@@ -171,6 +177,59 @@ data "aws_iam_policy_document" "kms_key_policy" {
     }
   }
 
+  # CDC pipelines (FR-030): the change stream, DMS storage, cached images, the DLQ and the raw table,
+  # each used through its service by roles in this account
+  dynamic "statement" {
+    for_each = length(local.kms_cdc_via_services) > 0 ? [1] : []
+    content {
+      sid    = "AllowUseThroughCDCServices"
+      effect = "Allow"
+      principals {
+        type        = "AWS"
+        identifiers = ["*"]
+      }
+      actions = [
+        "kms:CreateGrant",
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:Encrypt",
+        "kms:GenerateDataKey*",
+        "kms:ReEncrypt*",
+      ]
+      resources = ["*"]
+      condition {
+        test     = "StringEquals"
+        variable = "kms:CallerAccount"
+        values   = [local.account_id]
+      }
+      condition {
+        test     = "StringEquals"
+        variable = "kms:ViaService"
+        values   = local.kms_cdc_via_services
+      }
+    }
+  }
+
+  # S3 Tables maintenance (compaction, snapshot expiry) of the KMS-encrypted raw table
+  dynamic "statement" {
+    for_each = local.cdc_pipeline == null ? [] : [1]
+    content {
+      sid    = "AllowS3TablesMaintenance"
+      effect = "Allow"
+      principals {
+        type        = "Service"
+        identifiers = ["maintenance.s3tables.${local.dns_suffix}"]
+      }
+      actions   = ["kms:Decrypt", "kms:GenerateDataKey*"]
+      resources = ["*"]
+      condition {
+        test     = "StringEquals"
+        variable = "aws:SourceAccount"
+        values   = [local.account_id]
+      }
+    }
+  }
+
   # SNS server-side encryption of the alarm topic
   statement {
     sid    = "AllowSNS"
@@ -188,16 +247,19 @@ data "aws_iam_policy_document" "kms_key_policy" {
     }
   }
 
-  # CloudWatch alarms and RDS event notifications publish to the encrypted topic (FR-022)
+  # CloudWatch alarms, RDS events and CDC pipeline events publish to the encrypted topic (FR-022)
   statement {
     sid    = "AllowAlarmAndEventPublishers"
     effect = "Allow"
     principals {
       type = "Service"
-      identifiers = [
-        "cloudwatch.${local.dns_suffix}",
-        "events.rds.${local.dns_suffix}",
-      ]
+      identifiers = concat(
+        [
+          "cloudwatch.${local.dns_suffix}",
+          "events.rds.${local.dns_suffix}",
+        ],
+        local.cdc_event_publishers,
+      )
     }
     actions   = ["kms:Decrypt", "kms:GenerateDataKey*"]
     resources = ["*"]

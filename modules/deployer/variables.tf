@@ -57,3 +57,25 @@ variable "vpc_id" {
     error_message = "vpc_id must be empty or a VPC ID (vpc-...)."
   }
 }
+
+variable "cdc_modes" {
+  description = "Change data capture pipelines the parent module deploys (cdc_config.mode): any of dms and debezium. Each adds its policy, plus a shared cdc-common policy. Empty for modes none and external, which need no extra permissions."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for m in var.cdc_modes : contains(["dms", "debezium"], m)])
+    error_message = "cdc_modes may contain only dms and debezium."
+  }
+}
+
+variable "cdc_table_bucket_arns" {
+  description = "S3 table buckets the CDC pipelines write to (cdc_config.table_bucket_arn). Empty allows any table bucket in the account and region."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for a in var.cdc_table_bucket_arns : can(regex("^arn:aws[a-z-]*:s3tables:[a-z0-9-]+:[0-9]{12}:bucket/[a-z0-9-]+$", a))])
+    error_message = "cdc_table_bucket_arns must be S3 table bucket ARNs."
+  }
+}

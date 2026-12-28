@@ -10,6 +10,12 @@ terraform {
       version               = ">= 6.50, < 7.0"
       configuration_aliases = [aws.pricing]
     }
+    awscc = {
+      source = "hashicorp/awscc"
+      # Used only for awscc_kinesis_channel (CDC delivery to S3 Tables); hashicorp/aws has no
+      # channel resource. 1.112.0 adds the resource.
+      version = ">= 1.112, < 2.0"
+    }
     random = {
       source = "hashicorp/random"
       # 3.7.0 adds the ephemeral random_password used to seed password-user secrets
