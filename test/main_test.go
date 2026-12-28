@@ -1,11 +1,15 @@
 package test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/gruntwork-io/terratest/modules/files"
 	"github.com/gruntwork-io/terratest/modules/random"
 	"github.com/gruntwork-io/terratest/modules/terraform"
+	"github.com/stretchr/testify/require"
 )
 
 const RandomIDLength = 10
@@ -85,12 +89,31 @@ func getBaseTerraformOptions(terraformDir string) *terraform.Options {
 // against an example directory with a unique name prefix, and returns the plan output.
 // Plans need read-only AWS credentials for the module's data sources (subnets, engine versions, pricing).
 func planExample(t *testing.T, exampleDir string, prefix string, vars map[string]interface{}) string {
-	options := getBaseTerraformOptions("../examples/" + exampleDir)
+	options := getBaseTerraformOptions(copyExample(t, exampleDir))
 	options.Vars = map[string]interface{}{"name_prefix": generateTestNamePrefix(prefix)}
 	for k, v := range vars {
 		options.Vars[k] = v
 	}
 	return terraform.InitAndPlan(t, options)
+}
+
+// copyExample copies the repository (without .terraform, .git and other hidden folders) to a temporary
+// folder for one test and returns the example's path in it. Parallel tests that plan the same example
+// would otherwise run terraform init in one directory at the same time and corrupt each other's
+// provider installs.
+func copyExample(t *testing.T, exampleDir string) string {
+	root, err := files.CopyTerraformFolderToTemp("..", strings.ReplaceAll(t.Name(), "/", "-"))
+	require.NoError(t, err)
+	// root is <temp>/<repository folder name>; remove the whole temp folder
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(root)) })
+	dir := filepath.Join(root, "examples", exampleDir)
+
+	// The copy leaves out *.tfvars, and examples keep their inputs in terraform.auto.tfvars
+	tfvars := filepath.Join("..", "examples", exampleDir, "terraform.auto.tfvars")
+	if files.FileExists(tfvars) {
+		require.NoError(t, files.CopyFile(tfvars, filepath.Join(dir, "terraform.auto.tfvars")))
+	}
+	return dir
 }
 
 // generateTestNamePrefix generates a unique test name prefix with consistent length
