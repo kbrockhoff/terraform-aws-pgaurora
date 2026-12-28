@@ -73,23 +73,17 @@ resource "aws_vpc_security_group_ingress_rule" "from_cidr_blocks" {
 # Change data capture sources (FR-011): consumer-listed sources in external mode, the pipeline otherwise
 # ----
 
-locals {
-  # Groups network_config already allows get no second, identical rule (AWS rejects duplicates)
-  cdc_external_security_group_ids = local.cdc_enabled && local.cdc_mode == "external" ? [
-    for g in distinct(var.cdc_config.external_sources.security_group_ids) : g
-    if !contains(var.network_config.allowed_security_group_ids, g)
-  ] : []
-}
-
+# The count follows the list length, so it is known even for groups created in the same apply; a
+# group network_config already allows is rejected by validation (AWS refuses duplicate rules)
 resource "aws_vpc_security_group_ingress_rule" "cdc_from_security_groups" {
-  count = length(local.cdc_external_security_group_ids)
+  count = local.cdc_enabled && local.cdc_mode == "external" ? length(var.cdc_config.external_sources.security_group_ids) : 0
 
   security_group_id            = aws_security_group.cluster[0].id
   description                  = "PostgreSQL logical replication from an external CDC tool"
   ip_protocol                  = "tcp"
   from_port                    = local.db_port
   to_port                      = local.db_port
-  referenced_security_group_id = local.cdc_external_security_group_ids[count.index]
+  referenced_security_group_id = var.cdc_config.external_sources.security_group_ids[count.index]
 
   tags = local.common_tags
 }

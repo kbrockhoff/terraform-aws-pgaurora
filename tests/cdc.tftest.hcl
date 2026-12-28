@@ -519,7 +519,7 @@ run "pipeline_adds_cdc_logs_to_key_policy" {
   }
 }
 
-run "external_skips_groups_already_allowed" {
+run "external_rejects_groups_already_allowed" {
   command = plan
   variables {
     network_config = { allowed_security_group_ids = ["sg-0bbbbbbbbbbbbbbbb"] }
@@ -528,13 +528,7 @@ run "external_skips_groups_already_allowed" {
       external_sources = { security_group_ids = ["sg-0bbbbbbbbbbbbbbbb", "sg-0cccccccccccccccc"] }
     }
   }
-  assert {
-    condition = (
-      length(aws_vpc_security_group_ingress_rule.cdc_from_security_groups) == 1 &&
-      aws_vpc_security_group_ingress_rule.cdc_from_security_groups[0].referenced_security_group_id == "sg-0cccccccccccccccc"
-    )
-    error_message = "A group network_config already allows must not get a duplicate rule"
-  }
+  expect_failures = [var.cdc_config]
 }
 
 run "all_tables_reads_every_schema" {

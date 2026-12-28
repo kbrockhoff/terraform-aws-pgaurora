@@ -620,6 +620,15 @@ variable "cdc_config" {
     error_message = "cdc_config.external_sources can only be set when mode is external."
   }
 
+  # Each group gets one ingress rule; AWS rejects a second identical rule
+  validation {
+    condition = (
+      length(distinct(var.cdc_config.external_sources.security_group_ids)) == length(var.cdc_config.external_sources.security_group_ids) &&
+      length(setintersection(var.cdc_config.external_sources.security_group_ids, var.network_config.allowed_security_group_ids)) == 0
+    )
+    error_message = "cdc_config.external_sources.security_group_ids must not repeat a group or list one network_config.allowed_security_group_ids already allows."
+  }
+
   validation {
     condition = (
       alltrue([for g in var.cdc_config.external_sources.security_group_ids : can(regex("^sg-[0-9a-f]+$", g))]) &&
