@@ -40,9 +40,11 @@ resource "aws_ecs_service" "this" {
   }
 
   # The task is deleted before the slot clean-up runs on destroy, and starts only after the image
-  # source and private endpoints exist
+  # source, the private endpoints and the delivery channel exist (channels do not backfill records
+  # written before they are ACTIVE)
   depends_on = [
     terraform_data.slot_cleanup,
+    module.delivery,
     aws_ecr_pull_through_cache_rule.quay,
     aws_ecr_repository_creation_template.quay,
     aws_vpc_endpoint.interface,

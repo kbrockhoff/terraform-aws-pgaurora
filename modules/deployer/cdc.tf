@@ -206,7 +206,7 @@ data "aws_iam_policy_document" "cdc_common" {
     }
   }
 
-  # /aws/cdc/<prefix>/channel and /aws/cdc/<prefix>/debezium
+  # /aws/cdc/<prefix>/<pipeline>/channel and /aws/cdc/<prefix>/debezium
   statement {
     sid    = "CdcLogGroups"
     effect = "Allow"

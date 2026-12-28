@@ -24,9 +24,13 @@ It creates:
 
 DMS creates and owns its replication slot (DMS picks the name), using the `test_decoding` plugin; the
 publication the root module creates is used by external tools and Debezium, not by DMS. DDL capture is
-off, because it needs event triggers that `rds_replication` users cannot create. The slot is dropped on
-destroy by `scripts/drop-slots.sh` through the RDS Data API, so a destroyed pipeline leaves no slot
-holding WAL.
+off, because it needs event triggers that `rds_replication` users cannot create. On destroy,
+`scripts/drop-slots.sh` runs twice through the RDS Data API. Just before the task is deleted, it records
+the slot held by a session of the replication users in `<heartbeat_schema>.owned_slots`. After the
+task is gone, it drops only the recorded slots, so other slots in the database are never touched. If
+the task was stopped at destroy time, no slot is recorded and the slot stays; drop it by hand
+(`SELECT pg_drop_replication_slot('<name>')`). `max_slot_wal_keep_size` caps the WAL it can hold
+until then.
 
 ## Runbooks
 
@@ -95,6 +99,7 @@ holding WAL.
 | [aws_vpc_security_group_ingress_rule.cluster_from_pipeline](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule) | resource |
 | [aws_vpc_security_group_ingress_rule.endpoints_from_pipeline](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule) | resource |
 | [terraform_data.slot_cleanup](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
+| [terraform_data.slot_record](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 
 ## Inputs
 
@@ -103,7 +108,7 @@ holding WAL.
 | <a name="input_kms_key_arn"></a> [kms\_key\_arn](#input\_kms\_key\_arn) | ARN of the customer managed KMS key for the stream, the DLQ, the logs, the table and DMS storage | `string` | n/a | yes |
 | <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | Organization unique prefix to use for resource names, usually the parent cluster's name\_prefix | `string` | n/a | yes |
 | <a name="input_network"></a> [network](#input\_network) | VPC and private subnets the replication instance runs in. create\_vpc\_endpoints adds Secrets Manager and Kinesis interface endpoints; set false when the VPC already has them or a NAT route. | <pre>object({<br/>    vpc_id               = string<br/>    subnet_ids           = list(string)<br/>    create_vpc_endpoints = optional(bool, true)<br/>  })</pre> | n/a | yes |
-| <a name="input_source_database"></a> [source\_database](#input\_source\_database) | The Aurora PostgreSQL cluster to capture from.<br/>- cluster\_arn, master\_secret\_arn: used through the RDS Data API to drop the replication slot on destroy.<br/>  The cluster must have the Data API enabled.<br/>- cluster\_security\_group\_id: the cluster's security group; the pipeline is allowed to reach it on port.<br/>- secret\_arn: Secrets Manager secret with username and password keys for a user that has the<br/>  rds\_replication role and SELECT on the captured tables (the root module's cdc\_replicator).<br/>- database\_name: database to capture.<br/>- heartbeat\_schema: existing schema the user can create tables in, for the DMS WAL heartbeat. | <pre>object({<br/>    cluster_arn               = string<br/>    master_secret_arn         = string<br/>    cluster_security_group_id = string<br/>    secret_arn                = string<br/>    database_name             = string<br/>    port                      = optional(number, 5432)<br/>    heartbeat_schema          = optional(string, "dms_cdc")<br/>  })</pre> | n/a | yes |
+| <a name="input_source_database"></a> [source\_database](#input\_source\_database) | The Aurora PostgreSQL cluster to capture from.<br/>- cluster\_arn, master\_secret\_arn: used through the RDS Data API to drop the replication slot on destroy.<br/>  The cluster must have the Data API enabled.<br/>- cluster\_security\_group\_id: the cluster's security group; the pipeline is allowed to reach it on port.<br/>- secret\_arn: Secrets Manager secret with username and password keys for a user that has the<br/>  rds\_replication role and SELECT on the captured tables (the root module's cdc\_replicator).<br/>- database\_name: database to capture.<br/>- heartbeat\_schema: existing schema the user can create tables in, for the DMS WAL heartbeat. The<br/>  module also records the slot DMS uses there, so destroy drops only that slot.<br/>- usernames: the users the secret can hold (alternating-users rotation); the slot whose connection<br/>  uses one of them is the pipeline's. | <pre>object({<br/>    cluster_arn               = string<br/>    master_secret_arn         = string<br/>    cluster_security_group_id = string<br/>    secret_arn                = string<br/>    database_name             = string<br/>    port                      = optional(number, 5432)<br/>    heartbeat_schema          = optional(string, "dms_cdc")<br/>    usernames                 = optional(list(string), ["cdc_replicator", "cdc_replicator_clone"])<br/>  })</pre> | n/a | yes |
 | <a name="input_table_bucket_arn"></a> [table\_bucket\_arn](#input\_table\_bucket\_arn) | ARN of the S3 table bucket the raw table is written to | `string` | n/a | yes |
 | <a name="input_alarms"></a> [alarms](#input\_alarms) | Pipeline alarms. enabled = null takes the environment default (on for Production and MissionCritical). | <pre>object({<br/>    enabled                   = optional(bool)<br/>    sns_topic_arn             = optional(string, "")<br/>    latency_threshold_seconds = optional(number, 300)<br/>  })</pre> | `{}` | no |
 | <a name="input_cluster_ingress"></a> [cluster\_ingress](#input\_cluster\_ingress) | Add the PostgreSQL ingress rule from the pipeline to the cluster security group. The root module adds its own rule, so it sets this to false; set true when using this module standalone. | `bool` | `false` | no |

@@ -80,6 +80,13 @@ ${stmt}
 %{ if cdc != null ~}
 GRANT rds_replication TO "${cdc.username}";
 --;;
+%{ if cdc.all ~}
+-- Every table is published, so the initial snapshot must read every schema, including future ones
+GRANT pg_read_all_data TO "${cdc.username}", "${cdc.username}_clone";
+%{ else ~}
+REVOKE pg_read_all_data FROM "${cdc.username}", "${cdc.username}_clone";
+%{ endif ~}
+--;;
 DO $$ BEGIN IF EXISTS (SELECT FROM pg_catalog.pg_publication WHERE pubname = '${cdc.publication}' AND puballtables <> ${cdc.all}) THEN DROP PUBLICATION "${cdc.publication}"; END IF; END $$;
 --;;
 DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_catalog.pg_publication WHERE pubname = '${cdc.publication}') THEN CREATE PUBLICATION "${cdc.publication}"%{ if cdc.all } FOR ALL TABLES%{ endif }; END IF; END $$;

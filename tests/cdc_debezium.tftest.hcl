@@ -176,3 +176,34 @@ run "existing_cache_rule" {
     error_message = "An existing cache rule's prefix is used instead of creating one"
   }
 }
+
+# The snapshot follows the publication's selection (PR #3 review)
+run "snapshot_follows_table_selection" {
+  command = plan
+  module {
+    source = "./modules/cdc-debezium"
+  }
+  variables {
+    tables = { schemas = ["sales"], tables = ["public.orders"] }
+  }
+  assert {
+    condition = contains(jsondecode(aws_ecs_task_definition.this[0].container_definitions)[0].environment, {
+      name = "DEBEZIUM_SOURCE_TABLE_INCLUDE_LIST", value = "sales\\..*,public\\.orders"
+    })
+    error_message = "Listed schemas and tables become the connector's table include list"
+  }
+}
+
+run "all_tables_has_no_include_list" {
+  command = plan
+  module {
+    source = "./modules/cdc-debezium"
+  }
+  variables {
+    tables = { all = true }
+  }
+  assert {
+    condition     = !anytrue([for e in jsondecode(aws_ecs_task_definition.this[0].container_definitions)[0].environment : e.name == "DEBEZIUM_SOURCE_TABLE_INCLUDE_LIST"])
+    error_message = "With all tables only the exclude list applies"
+  }
+}

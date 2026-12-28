@@ -17,11 +17,7 @@ resource "aws_dms_replication_task" "this" {
 
   tags = var.tags
 
-  lifecycle {
-    # DMS fills in every setting it was not given, so only the values above are compared
-    ignore_changes = [replication_task_settings]
-  }
-
-  # The task is deleted before the slot clean-up runs on destroy
-  depends_on = [terraform_data.slot_cleanup]
+  # The task is deleted before the slot clean-up runs on destroy, and starts only once the delivery
+  # channel exists: channels do not backfill records written before they are ACTIVE
+  depends_on = [terraform_data.slot_cleanup, module.delivery]
 }

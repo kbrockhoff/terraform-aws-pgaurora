@@ -272,9 +272,10 @@ variable "users_config" {
     error_message = "postgres is the master role and cannot be declared as a user."
   }
 
+  # Reserved only when CDC creates the user, so configurations without CDC keep working
   validation {
-    condition     = !anytrue([for n in concat(keys(var.users_config.app_users), keys(var.users_config.human_users)) : contains(["cdc_replicator", "cdc_replicator_clone"], n)])
-    error_message = "cdc_replicator is reserved for the module's change data capture user and cannot be declared as a user."
+    condition     = var.cdc_config.mode == "none" || !anytrue([for n in concat(keys(var.users_config.app_users), keys(var.users_config.human_users)) : contains(["cdc_replicator", "cdc_replicator_clone"], n)])
+    error_message = "cdc_replicator is reserved for the module's change data capture user and cannot be declared as a user when cdc_config.mode is not none."
   }
 
   # Each password user's alternate role <name>_clone must not be a declared user
@@ -622,7 +623,7 @@ variable "cdc_config" {
   validation {
     condition = (
       alltrue([for g in var.cdc_config.external_sources.security_group_ids : can(regex("^sg-[0-9a-f]+$", g))]) &&
-      alltrue([for c in var.cdc_config.external_sources.cidr_blocks : can(cidrhost(c, 0)) && !endswith(c, "/0")])
+      alltrue([for c in var.cdc_config.external_sources.cidr_blocks : can(cidrhost(c, 0)) && !strcontains(c, ":") && !endswith(c, "/0")])
     )
     error_message = "cdc_config.external_sources.security_group_ids must be security group IDs, and cidr_blocks valid IPv4 CIDR blocks other than a /0."
   }
@@ -692,7 +693,7 @@ variable "cdc_config" {
         "512"  = [1024, 2048, 3072, 4096]
         "1024" = [2048, 3072, 4096, 5120, 6144, 7168, 8192]
         "2048" = [4096, 5120, 6144, 7168, 8192, 9216, 10240, 11264, 12288, 13312, 14336, 15360, 16384]
-        "4096" = [8192, 12288, 16384, 20480, 24576, 28672, 30720]
+        "4096" = range(8192, 30721, 1024)
       }, tostring(coalesce(var.cdc_config.debezium.cpu, 0)), []), coalesce(var.cdc_config.debezium.memory, 0))
     )
     error_message = "cdc_config.debezium.cpu and memory must be set together and form a valid Fargate combination (for example 512/1024, 1024/2048, 2048/4096)."

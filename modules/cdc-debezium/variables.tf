@@ -110,6 +110,24 @@ variable "table_bucket_arn" {
   type        = string
 }
 
+variable "tables" {
+  description = "Tables to capture, matching the root module's publication, so the initial snapshot reads only these: whole schemas, schema.table entries, or all = true for every table in the database"
+  type = object({
+    schemas = optional(list(string), ["public"])
+    tables  = optional(list(string), [])
+    all     = optional(bool, false)
+  })
+  default = {}
+
+  validation {
+    condition = alltrue(concat(
+      [for s in var.tables.schemas : can(regex("^[a-z_][a-z0-9_]{0,62}$", s))],
+      [for t in var.tables.tables : can(regex("^[a-z_][a-z0-9_]{0,62}\\.[a-z_][a-z0-9_]{0,62}$", t))],
+    ))
+    error_message = "tables.schemas entries must be lowercase identifiers, and tables entries schema.table."
+  }
+}
+
 variable "delivery" {
   description = "Raw table and stream settings. Null values take the environment defaults."
   type = object({

@@ -24,13 +24,13 @@ resource "aws_kms_alias" "main" {
 }
 
 locals {
-  # Log groups this key may encrypt: cluster exports, the proxy and the password rotator
-  kms_log_group_arns = [
+  # Log groups this key may encrypt: cluster exports, the proxy, the password rotator and CDC pipelines
+  kms_log_group_arns = concat([
     "arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/rds/cluster/${local.cluster_identifier}/*",
     "arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/rds/proxy/${local.name_prefix}-proxy",
     "arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/${local.name_prefix}-pwrotator",
-    "arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/cdc/${local.name_prefix}/*",
-  ]
+    # Only with a pipeline, so the key policy is unchanged when CDC is off (FR-001)
+  ], local.cdc_pipeline == null ? [] : ["arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/cdc/${local.name_prefix}/*"])
 
   # Services the CDC pipelines use the key through, on behalf of principals in this account
   kms_cdc_via_services = local.cdc_pipeline == null ? [] : [

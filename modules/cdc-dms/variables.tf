@@ -54,7 +54,10 @@ variable "source_database" {
     - secret_arn: Secrets Manager secret with username and password keys for a user that has the
       rds_replication role and SELECT on the captured tables (the root module's cdc_replicator).
     - database_name: database to capture.
-    - heartbeat_schema: existing schema the user can create tables in, for the DMS WAL heartbeat.
+    - heartbeat_schema: existing schema the user can create tables in, for the DMS WAL heartbeat. The
+      module also records the slot DMS uses there, so destroy drops only that slot.
+    - usernames: the users the secret can hold (alternating-users rotation); the slot whose connection
+      uses one of them is the pipeline's.
   EOT
   type = object({
     cluster_arn               = string
@@ -64,6 +67,7 @@ variable "source_database" {
     database_name             = string
     port                      = optional(number, 5432)
     heartbeat_schema          = optional(string, "dms_cdc")
+    usernames                 = optional(list(string), ["cdc_replicator", "cdc_replicator_clone"])
   })
 }
 

@@ -127,6 +127,7 @@ module "cdc_debezium" {
     publication_name = local.cdc_publication_name
     offsets_schema   = "debezium_cdc"
   })
+  tables          = local.cdc_tables
   network         = local.cdc_network
   kms_key_arn     = local.kms_key_id
   cluster_ingress = false

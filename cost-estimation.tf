@@ -26,10 +26,10 @@ locals {
   # Change data capture
   # ----
 
-  # Logical replication keeps the writer from pausing: it idles at 0.5 ACU for the hours it would
-  # otherwise be paused (FR-006)
+  # Logical replication keeps the writer from pausing, and readers (promotion tier 1) pause only with
+  # it, so every instance idles at 0.5 ACU for the hours it would otherwise be paused (FR-006)
   cost_cdc_writer_floor_acu_hours = local.cdc_enabled && local.is_serverless && local.cost_serverless_can_pause ? (
-    max(730 - local.cost_serverless_active_hours, 0) * 0.5
+    max(730 - local.cost_serverless_active_hours, 0) * 0.5 * local.instance_count
   ) : 0
 
   # Change volume through the pipeline: one Kinesis ingest, one channel pass and one month of raw

@@ -68,10 +68,10 @@ module "main" {
   }
 
   # Prepared for a change data capture tool run outside the module (see examples/cdc-dms and
-  # examples/cdc-debezium for module-managed pipelines)
+  # examples/cdc-debezium for module-managed pipelines). The tool reaches the cluster through
+  # network_config.allowed_security_group_ids above, so no external_sources are needed.
   cdc_config = {
-    mode             = "external"
-    external_sources = { security_group_ids = var.allowed_security_group_ids }
+    mode = "external"
   }
 
   cost_estimation_config = var.cost_estimation_config

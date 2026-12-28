@@ -334,9 +334,22 @@ run "external_sources_reject_open_cidr" {
 run "reserved_user_name" {
   command = plan
   variables {
+    cdc_config   = { mode = "external" }
     users_config = { app_users = { cdc_replicator = {} } }
   }
   expect_failures = [var.users_config]
+}
+
+# With CDC off the name is free, so existing configurations keep working
+run "reserved_user_name_free_without_cdc" {
+  command = plan
+  variables {
+    users_config = { app_users = { cdc_replicator = {} } }
+  }
+  assert {
+    condition     = contains(keys(output.app_user_connect_arns), "cdc_replicator")
+    error_message = "cdc_replicator must be an ordinary user name when CDC is off"
+  }
 }
 
 run "cache_rule_off_needs_prefix" {
@@ -457,5 +470,103 @@ run "production_container_insights" {
   assert {
     condition     = local.cdc_env.container_insights && local.cdc_dms_multi_az && local.cdc_dms_instance_class == "dms.r6i.large" && local.cdc_stream_retention_hours == 168
     error_message = "Production: Container Insights, Multi-AZ dms.r6i.large, 7-day stream"
+  }
+}
+
+# ----
+# PR #3 review fixes
+# ----
+
+run "external_sources_reject_ipv6" {
+  command = plan
+  variables {
+    cdc_config = { mode = "external", external_sources = { cidr_blocks = ["2001:db8::/64"] } }
+  }
+  expect_failures = [var.cdc_config]
+}
+
+run "fargate_4_vcpu_accepts_every_gib" {
+  command = plan
+  variables {
+    cdc_config = {
+      mode             = "debezium"
+      table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+      debezium         = { cpu = 4096, memory = 9216 }
+    }
+  }
+  assert {
+    condition     = length(module.cdc_debezium) == 1
+    error_message = "4 vCPU with 9 GiB is a valid Fargate size"
+  }
+}
+
+run "none_leaves_key_policy_unchanged" {
+  command = plan
+  assert {
+    condition     = !anytrue([for a in local.kms_log_group_arns : strcontains(a, "/aws/cdc/")])
+    error_message = "Without a pipeline the key policy must not gain the CDC log groups"
+  }
+}
+
+run "pipeline_adds_cdc_logs_to_key_policy" {
+  command = plan
+  variables {
+    cdc_config = { mode = "dms", table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake" }
+  }
+  assert {
+    condition     = contains(local.kms_log_group_arns, "arn:aws:logs:us-east-1:123456789012:log-group:/aws/cdc/test/*")
+    error_message = "A pipeline's log groups must be encryptable with the key"
+  }
+}
+
+run "external_skips_groups_already_allowed" {
+  command = plan
+  variables {
+    network_config = { allowed_security_group_ids = ["sg-0bbbbbbbbbbbbbbbb"] }
+    cdc_config = {
+      mode             = "external"
+      external_sources = { security_group_ids = ["sg-0bbbbbbbbbbbbbbbb", "sg-0cccccccccccccccc"] }
+    }
+  }
+  assert {
+    condition = (
+      length(aws_vpc_security_group_ingress_rule.cdc_from_security_groups) == 1 &&
+      aws_vpc_security_group_ingress_rule.cdc_from_security_groups[0].referenced_security_group_id == "sg-0cccccccccccccccc"
+    )
+    error_message = "A group network_config already allows must not get a duplicate rule"
+  }
+}
+
+run "all_tables_reads_every_schema" {
+  command = plan
+  variables {
+    cdc_config = { mode = "external", tables = { all = true } }
+  }
+  assert {
+    condition     = contains(terraform_data.setup[0].input.statements, "-- Every table is published, so the initial snapshot must read every schema, including future ones\nGRANT pg_read_all_data TO \"cdc_replicator\", \"cdc_replicator_clone\";")
+    error_message = "With all tables the replication users must read every schema"
+  }
+}
+
+run "listed_tables_revoke_read_all" {
+  command = plan
+  variables {
+    cdc_config = { mode = "external" }
+  }
+  assert {
+    condition     = contains(terraform_data.setup[0].input.statements, "REVOKE pg_read_all_data FROM \"cdc_replicator\", \"cdc_replicator_clone\";")
+    error_message = "Without all tables the broad read grant must be removed"
+  }
+}
+
+run "cdc_floor_counts_readers" {
+  command = plan
+  variables {
+    cluster_config = { compute_model = "serverless", reader_count = 1 }
+    cdc_config     = { mode = "external" }
+  }
+  assert {
+    condition     = local.cost_cdc_writer_floor_acu_hours == max(730 - local.cost_serverless_active_hours, 0) * 0.5 * 2
+    error_message = "The idle floor must cover the writer and its tier-1 reader"
   }
 }

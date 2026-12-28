@@ -112,6 +112,7 @@ minute or two of extra latency, not data loss: offsets resume from the last flus
 | <a name="input_image"></a> [image](#input\_image) | Image supply. create\_pull\_through\_cache\_rule adds an ECR pull-through cache rule for quay.io under repository\_prefix (default <name\_prefix>-quay). Set it false to use an existing rule, and give its prefix. | <pre>object({<br/>    create_pull_through_cache_rule = optional(bool, true)<br/>    repository_prefix              = optional(string)<br/>  })</pre> | `{}` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | Retention of the pipeline's CloudWatch log groups | `number` | `30` | no |
 | <a name="input_redeploy_schedule"></a> [redeploy\_schedule](#input\_redeploy\_schedule) | EventBridge Scheduler expression for the forced redeploy that picks up the rotated credential | `string` | `"rate(7 days)"` | no |
+| <a name="input_tables"></a> [tables](#input\_tables) | Tables to capture, matching the root module's publication, so the initial snapshot reads only these: whole schemas, schema.table entries, or all = true for every table in the database | <pre>object({<br/>    schemas = optional(list(string), ["public"])<br/>    tables  = optional(list(string), [])<br/>    all     = optional(bool, false)<br/>  })</pre> | `{}` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags/labels to apply to all resources | `map(string)` | `{}` | no |
 
 ## Outputs

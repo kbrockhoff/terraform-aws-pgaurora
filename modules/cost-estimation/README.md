@@ -24,7 +24,7 @@ exactly one product in every region.
 | `cloudwatch_log_ingestion` | Standard log class ingestion GB | `cloudwatch_log_ingestion_gb` |
 | `cloudwatch_alarms` | Standard resolution alarm metric-month | `cloudwatch_alarm_count` |
 | `sns_requests` | SNS publish request | `sns_requests` |
-| `aurora_cdc_writer_floor` | Serverless v2 ACU-hour, for a CDC writer held at 0.5 ACU instead of pausing | `aurora_serverless_floor_acu_hours` |
+| `aurora_cdc_writer_floor` | Serverless v2 ACU-hour, for the writer and tier-1 readers of a CDC cluster held at 0.5 ACU instead of pausing | `aurora_serverless_floor_acu_hours` |
 | `dms_instance_hours` | DMS replication instance-hour for `dms_instance_class`, Single-AZ or Multi-AZ (`dms_multi_az`) | `dms_instance_hours` |
 | `dms_storage` | DMS replication storage GB-month (gp2) | `dms_storage_gb` |
 | `kinesis_stream_hours` | Kinesis on-demand stream-hour | `kinesis_stream_hours` |

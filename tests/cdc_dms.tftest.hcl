@@ -130,3 +130,15 @@ run "production" {
     error_message = "Production alarms on latency and task events"
   }
 }
+
+# Destroy drops only the slot recorded from DMS's own connection (PR #3 review)
+run "slot_cleanup_is_scoped_to_recorded_slots" {
+  command = plan
+  module {
+    source = "./modules/cdc-dms"
+  }
+  assert {
+    condition     = terraform_data.slot_record[0].input.users == "'cdc_replicator', 'cdc_replicator_clone'" && terraform_data.slot_record[0].input.owned_slots == "\"dms_cdc\".\"owned_slots\""
+    error_message = "The slot is recorded from the replication users' session in the heartbeat schema"
+  }
+}

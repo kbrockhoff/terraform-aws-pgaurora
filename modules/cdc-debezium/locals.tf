@@ -59,6 +59,13 @@ locals {
   create_s3_gateway_endpoint = var.enabled && coalesce(var.network.create_s3_gateway_endpoint, var.network.create_vpc_endpoints)
   availability_zones         = distinct([for s in data.aws_subnet.this : s.availability_zone])
 
+  # The publication limits streaming, but the snapshot reads whatever matches these filters, so they
+  # follow the same selection. Debezium matches each regular expression against the whole schema.table.
+  table_include_list = var.tables.all ? "" : join(",", concat(
+    [for s in var.tables.schemas : "${s}\\..*"],
+    [for t in var.tables.tables : replace(t, ".", "\\.")],
+  ))
+
   jdbc_url = "jdbc:postgresql://${var.source_database.writer_endpoint}:${var.source_database.port}/${var.source_database.database_name}?sslmode=require&currentSchema=${var.source_database.offsets_schema}"
 
   # Debezium Server reads its configuration from environment variables: debezium.a.b becomes
@@ -123,7 +130,11 @@ locals {
   }
 
   container_environment = [
-    for k, v in merge(local.extra_environment, local.managed_environment) : { name = k, value = v }
+    for k, v in merge(
+      local.extra_environment,
+      local.managed_environment,
+      local.table_include_list == "" ? {} : { DEBEZIUM_SOURCE_TABLE_INCLUDE_LIST = local.table_include_list },
+    ) : { name = k, value = v }
   ]
 
   # Both connections use the replication user; the alternating-users rotator keeps the previous
