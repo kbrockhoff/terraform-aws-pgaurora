@@ -10,7 +10,7 @@ import (
 func TestTerraformCdcDebeziumExample(t *testing.T) {
 	t.Parallel()
 
-	plan := planExample(t, "cdc-debezium", "cdcz", nil)
+	plan, planJSON := planDir(t, "examples/cdc-debezium", "cdcz", nil)
 
 	assert.Contains(t, plan, "module.main.module.cdc_debezium[0].aws_ecs_service.this[0] will be created")
 	assert.Contains(t, plan, "module.main.module.cdc_debezium[0].aws_ecs_task_definition.this[0] will be created")
@@ -24,4 +24,21 @@ func TestTerraformCdcDebeziumExample(t *testing.T) {
 
 	// The task definition carries secret references only
 	assert.NotContains(t, plan, `DEBEZIUM_SOURCE_DATABASE_PASSWORD\",\"value`)
+	assertNoSecrets(t, plan, planJSON)
+}
+
+// modules/cdc-debezium called on its own (test/fixtures/cdc-debezium-standalone): the submodule works without the root module
+func TestTerraformCdcDebeziumStandalone(t *testing.T) {
+	t.Parallel()
+
+	plan, planJSON := planDir(t, "test/fixtures/cdc-debezium-standalone", "cdczs", nil)
+
+	assert.Contains(t, plan, "module.cdc_debezium.aws_ecs_service.this[0] will be created")
+	assert.Contains(t, plan, "module.cdc_debezium.aws_ecs_task_definition.this[0] will be created")
+	assert.Contains(t, plan, "module.cdc_debezium.aws_ecr_pull_through_cache_rule.quay[0] will be created")
+	assert.Contains(t, plan, "module.cdc_debezium.aws_scheduler_schedule.redeploy[0] will be created")
+	assert.Contains(t, plan, "module.cdc_debezium.module.delivery.aws_kinesis_stream.this[0] will be created")
+	assert.Contains(t, plan, "module.cdc_debezium.module.delivery.awscc_kinesis_channel.this[0] will be created")
+	assert.Contains(t, plan, `"cdc_raw_debezium"`)
+	assertNoSecrets(t, plan, planJSON)
 }

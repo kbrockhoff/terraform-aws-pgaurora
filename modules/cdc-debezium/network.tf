@@ -116,11 +116,35 @@ resource "aws_vpc_endpoint" "interface" {
   })
 }
 
-# ECR serves image layers from S3, reached through a gateway endpoint on the subnets' route tables
-data "aws_route_table" "subnet" {
+# ECR serves image layers from S3, reached through a gateway endpoint on the subnets' route tables. A
+# subnet with no explicit association uses the VPC's main route table, so the lookups return lists
+# (empty instead of an error) and fall back to the main table.
+data "aws_route_tables" "subnet" {
   for_each = local.create_s3_gateway_endpoint ? toset(var.network.subnet_ids) : toset([])
 
-  subnet_id = each.value
+  vpc_id = var.network.vpc_id
+
+  filter {
+    name   = "association.subnet-id"
+    values = [each.value]
+  }
+}
+
+data "aws_route_tables" "main" {
+  count = local.create_s3_gateway_endpoint ? 1 : 0
+
+  vpc_id = var.network.vpc_id
+
+  filter {
+    name   = "association.main"
+    values = ["true"]
+  }
+}
+
+locals {
+  s3_gateway_route_table_ids = local.create_s3_gateway_endpoint ? distinct(flatten([
+    for r in data.aws_route_tables.subnet : length(r.ids) > 0 ? r.ids : data.aws_route_tables.main[0].ids
+  ])) : []
 }
 
 data "aws_prefix_list" "s3" {
@@ -135,7 +159,7 @@ resource "aws_vpc_endpoint" "s3" {
   vpc_id            = var.network.vpc_id
   service_name      = "com.amazonaws.${local.region}.s3"
   vpc_endpoint_type = "Gateway"
-  route_table_ids   = distinct([for r in data.aws_route_table.subnet : r.id])
+  route_table_ids   = local.s3_gateway_route_table_ids
 
   tags = merge(var.tags, {
     Name = "${local.base_name}-s3"

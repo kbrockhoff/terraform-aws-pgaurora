@@ -10,7 +10,7 @@ import (
 func TestTerraformCdcDmsExample(t *testing.T) {
 	t.Parallel()
 
-	plan := planExample(t, "cdc-dms", "cdcd", nil)
+	plan, planJSON := planDir(t, "examples/cdc-dms", "cdcd", nil)
 
 	assert.Contains(t, plan, "module.main.module.cdc_dms[0].aws_dms_replication_instance.this[0] will be created")
 	assert.Contains(t, plan, "module.main.module.cdc_dms[0].aws_dms_replication_task.this[0] will be created")
@@ -23,5 +23,22 @@ func TestTerraformCdcDmsExample(t *testing.T) {
 	assert.NotContains(t, plan, "module.main.module.cdc_debezium")
 
 	// Credentials are referenced by secret ARN, never planned as values
-	assert.NotRegexp(t, `(?m)^\s+\+ password\s+= "`, plan)
+	assertNoSecrets(t, plan, planJSON)
+}
+
+// modules/cdc-dms called on its own (test/fixtures/cdc-dms-standalone): the submodule works without the root module
+func TestTerraformCdcDmsStandalone(t *testing.T) {
+	t.Parallel()
+
+	plan, planJSON := planDir(t, "test/fixtures/cdc-dms-standalone", "cdcds", nil)
+
+	assert.Contains(t, plan, "module.cdc_dms.aws_dms_replication_instance.this[0] will be created")
+	assert.Contains(t, plan, "module.cdc_dms.aws_dms_replication_task.this[0] will be created")
+	assert.Contains(t, plan, "module.cdc_dms.aws_dms_endpoint.source[0] will be created")
+	assert.Contains(t, plan, "module.cdc_dms.aws_dms_endpoint.target[0] will be created")
+	assert.Contains(t, plan, "module.cdc_dms.terraform_data.slot_record[0] will be created")
+	assert.Contains(t, plan, "module.cdc_dms.module.delivery.aws_kinesis_stream.this[0] will be created")
+	assert.Contains(t, plan, "module.cdc_dms.module.delivery.awscc_kinesis_channel.this[0] will be created")
+	assert.Contains(t, plan, `"cdc_raw_dms"`)
+	assertNoSecrets(t, plan, planJSON)
 }

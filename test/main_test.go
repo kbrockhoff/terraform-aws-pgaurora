@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/gruntwork-io/terratest/modules/files"
+	"github.com/gruntwork-io/terratest/modules/logger"
 	"github.com/gruntwork-io/terratest/modules/random"
 	"github.com/gruntwork-io/terratest/modules/terraform"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -89,12 +91,33 @@ func getBaseTerraformOptions(terraformDir string) *terraform.Options {
 // against an example directory with a unique name prefix, and returns the plan output.
 // Plans need read-only AWS credentials for the module's data sources (subnets, engine versions, pricing).
 func planExample(t *testing.T, exampleDir string, prefix string, vars map[string]interface{}) string {
-	options := getBaseTerraformOptions(copyExample(t, exampleDir))
+	text, _ := planDir(t, filepath.Join("examples", exampleDir), prefix, vars)
+	return text
+}
+
+// planDir plans a configuration at a repository-relative path in a temporary copy of the repository
+// and returns the plan as text and as JSON (terraform show -json), from one plan run
+func planDir(t *testing.T, relDir string, prefix string, vars map[string]interface{}) (string, string) {
+	dir := copyDir(t, relDir)
+	options := getBaseTerraformOptions(dir)
+	options.PlanFilePath = filepath.Join(dir, "tfplan")
 	options.Vars = map[string]interface{}{"name_prefix": generateTestNamePrefix(prefix)}
 	for k, v := range vars {
 		options.Vars[k] = v
 	}
-	return terraform.InitAndPlan(t, options)
+	text := terraform.InitAndPlan(t, options)
+	// The JSON repeats the whole plan; keep it out of the test log
+	options.Logger = logger.Discard
+	return text, terraform.Show(t, options)
+}
+
+// assertNoSecrets fails when a plan carries a credential as a value instead of a secret reference
+func assertNoSecrets(t *testing.T, text string, planJSON string) {
+	t.Helper()
+	assert.NotRegexp(t, `(?m)^\s+\+ password\s+= "`, text)
+	assert.NotRegexp(t, `"(password|master_password|secret_string)":"[^"]`, planJSON)
+	// An environment entry named *PASSWORD with a value (secret references use valueFrom)
+	assert.NotRegexp(t, `PASSWORD[^"\\]*\\?",\\?"value\\?":`, planJSON)
 }
 
 // copyExample copies the repository (without .terraform, .git and other hidden folders) to a temporary
@@ -102,14 +125,19 @@ func planExample(t *testing.T, exampleDir string, prefix string, vars map[string
 // would otherwise run terraform init in one directory at the same time and corrupt each other's
 // provider installs.
 func copyExample(t *testing.T, exampleDir string) string {
+	return copyDir(t, filepath.Join("examples", exampleDir))
+}
+
+// copyDir copies the repository to a temporary folder for one test and returns relDir's path in it
+func copyDir(t *testing.T, relDir string) string {
 	root, err := files.CopyTerraformFolderToTemp("..", strings.ReplaceAll(t.Name(), "/", "-"))
 	require.NoError(t, err)
 	// root is <temp>/<repository folder name>; remove the whole temp folder
 	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(root)) })
-	dir := filepath.Join(root, "examples", exampleDir)
+	dir := filepath.Join(root, relDir)
 
 	// The copy leaves out *.tfvars, and examples keep their inputs in terraform.auto.tfvars
-	tfvars := filepath.Join("..", "examples", exampleDir, "terraform.auto.tfvars")
+	tfvars := filepath.Join("..", relDir, "terraform.auto.tfvars")
 	if files.FileExists(tfvars) {
 		require.NoError(t, files.CopyFile(tfvars, filepath.Join(dir, "terraform.auto.tfvars")))
 	}

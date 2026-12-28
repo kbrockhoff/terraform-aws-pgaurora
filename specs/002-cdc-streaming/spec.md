@@ -422,7 +422,7 @@ and encryption, which this module does not manage.
 
 ### Code Validation
 
-- [ ] Format, validate, lint and documentation-generation checks pass for the root module, both pipeline
+- [x] Format, validate, lint and documentation-generation checks pass for the root module, both pipeline
       submodules and their examples.
 - [ ] Plan-only tests pass for each of these cases, and each test checks one concern:
   - `mode = "none"`, with no plan diff against v0.1.0 defaults
@@ -437,7 +437,7 @@ and encryption, which this module does not manage.
 
 ### Security Validation
 
-- [ ] The security scan reports no high or critical findings for the new submodules. Any skipped check is
+- [x] The security scan reports no high or critical findings for the new submodules. Any skipped check is
       documented with its reason.
 - [ ] No replication credential appears in Terraform state, plan output or runner files.
 - [ ] Pipeline identity policies name only the supplied bucket, namespace and raw table, the replication
@@ -476,7 +476,7 @@ and encryption, which this module does not manage.
       keeps the pipeline running.
 - [ ] Switching `mode` from a pipeline mode to `none` removes the replication slot and pipeline resources,
       leaves the raw table in place, and a second plan shows no changes.
-- [ ] The cost estimate output itemizes each billable component of the selected mode, including the CDC
+- [x] The cost estimate output itemizes each billable component of the selected mode, including the CDC
       floor.
 
 ## Assumptions *(include if making assumptions)*

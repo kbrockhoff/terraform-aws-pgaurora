@@ -521,11 +521,11 @@ With `Development`, it must plan no alarms.
 - [X] T056 [P] Create `test/cdc_external_test.go`: plan-only Terratest on `examples/cdc-external`. Check
   the parameter group values, the publication in the rendered setup, the ingress rule, and no pipeline
   resources.
-- [ ] T057 [P] Create `test/cdc_dms_test.go`: plan-only Terratest on `examples/cdc-dms`, for the root call
+- [X] T057 [P] Create `test/cdc_dms_test.go`: plan-only Terratest on `examples/cdc-dms`, for the root call
   and a standalone call of `modules/cdc-dms` (a test fixture under `test/fixtures/cdc-dms-standalone/`).
   Check the resource counts, that no secret appears in the plan JSON, and the channel table name
   `cdc_raw_dms`.
-- [ ] T058 [P] Create `test/cdc_debezium_test.go`: the same checks as T057, for `examples/cdc-debezium`
+- [X] T058 [P] Create `test/cdc_debezium_test.go`: the same checks as T057, for `examples/cdc-debezium`
   and `test/fixtures/cdc-debezium-standalone/`.
 - [X] T059 [P] Create `test/cdc_none_test.go`. Plan `examples/defaults` and `examples/complete` with the
   module's v0.1.0 inputs, and assert zero CDC resources and an unchanged parameter group (FR-001).

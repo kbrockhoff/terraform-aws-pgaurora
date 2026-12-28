@@ -1,0 +1,56 @@
+# Plan-only Terratest fixture: modules/cdc-dms called on its own, outside the root module.
+# The source cluster, KMS key and table bucket are placeholder ARNs in the caller's account, so this
+# configuration is planned, never applied. The network is real: the database subnets the examples use.
+
+provider "aws" {}
+
+provider "awscc" {}
+
+data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
+
+data "aws_subnets" "database" {
+  filter {
+    name   = "tag:NetworkTags"
+    values = ["database"]
+  }
+}
+
+data "aws_subnet" "database" {
+  for_each = toset(data.aws_subnets.database.ids)
+
+  id = each.value
+}
+
+locals {
+  arn_suffix = "${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}"
+  vpc_id     = one(distinct([for s in data.aws_subnet.database : s.vpc_id]))
+}
+
+module "cdc_dms" {
+  source = "../../../modules/cdc-dms"
+
+  name_prefix      = var.name_prefix
+  environment_type = "Development"
+
+  source_database = {
+    cluster_arn               = "arn:aws:rds:${local.arn_suffix}:cluster:${var.name_prefix}"
+    master_secret_arn         = "arn:aws:secretsmanager:${local.arn_suffix}:secret:rds!cluster-fixture-AbCdEf"
+    cluster_security_group_id = "sg-0aaaaaaaaaaaaaaaa"
+    secret_arn                = "arn:aws:secretsmanager:${local.arn_suffix}:secret:${var.name_prefix}/users/cdc_replicator-AbCdEf"
+    database_name             = "app"
+  }
+  network = {
+    vpc_id     = local.vpc_id
+    subnet_ids = data.aws_subnets.database.ids
+  }
+  # The pipeline's security group is created, but no rule is added to the placeholder cluster group
+  cluster_ingress = false
+
+  kms_key_arn      = "arn:aws:kms:${local.arn_suffix}:key/11111111-2222-3333-4444-555555555555"
+  table_bucket_arn = "arn:aws:s3tables:${local.arn_suffix}:bucket/${var.name_prefix}-lake"
+  tables           = { schemas = ["public"] }
+
+  # A year of logs, so the repository-wide Checkov scan holds the fixture to the same bar as examples
+  log_retention_days = 365
+}

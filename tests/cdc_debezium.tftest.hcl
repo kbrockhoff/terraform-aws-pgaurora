@@ -27,8 +27,8 @@ override_data {
 
 # The subnets are not real, so neither are their route tables
 override_data {
-  target = data.aws_route_table.subnet
-  values = { id = "rtb-0aaaaaaaaaaaaaaaa" }
+  target = data.aws_route_tables.subnet
+  values = { ids = ["rtb-0aaaaaaaaaaaaaaaa"] }
 }
 
 variables {
@@ -205,5 +205,25 @@ run "all_tables_has_no_include_list" {
   assert {
     condition     = !anytrue([for e in jsondecode(aws_ecs_task_definition.this[0].container_definitions)[0].environment : e.name == "DEBEZIUM_SOURCE_TABLE_INCLUDE_LIST"])
     error_message = "With all tables only the exclude list applies"
+  }
+}
+
+# Subnets with no route table of their own use the VPC's main table (found by the standalone Terratest)
+run "s3_endpoint_falls_back_to_main_route_table" {
+  command = plan
+  module {
+    source = "./modules/cdc-debezium"
+  }
+  override_data {
+    target = data.aws_route_tables.subnet
+    values = { ids = [] }
+  }
+  override_data {
+    target = data.aws_route_tables.main
+    values = { ids = ["rtb-0mmmmmmmmmmmmmmmm"] }
+  }
+  assert {
+    condition     = toset(aws_vpc_endpoint.s3[0].route_table_ids) == toset(["rtb-0mmmmmmmmmmmmmmmm"])
+    error_message = "Subnets without an associated route table use the main route table"
   }
 }

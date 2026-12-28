@@ -522,8 +522,11 @@ credential rotation, and pull-through by digest.
 **DMS corrections (from the DMS documentation).**
 - DMS PostgreSQL sources support only `test_decoding` and `pglogical`, not `pgoutput`. The source endpoint
   uses `test_decoding` (the provider spells it `test-decoding`).
-- DMS creates and names its own slot; `SlotName` only works with a pre-created slot plus a start position.
-  Destroy-time cleanup therefore drops inactive `test_decoding` slots in the database, not a named slot.
+- DMS creates and names its own slot; `SlotName` only works with a pre-created slot plus a start position,
+  which `full-load-and-cdc` cannot use. Destroy-time cleanup therefore identifies the slot by its
+  connection: just before the task is deleted, the slot held by a session of the replication users is
+  recorded in `dms_cdc.owned_slots`, and only recorded slots are dropped (changed after PR #3 review;
+  the first version dropped every inactive `test_decoding` slot in the database).
 - `CaptureDdls` needs event triggers an `rds_replication` user cannot create, so it is off.
 - The heartbeat writes to its own schema, `dms_cdc`, created by the initial SQL and owned by
   `cdc_replicator`. It is excluded from table mappings.
@@ -566,11 +569,36 @@ no sensitive data), `CKV_AWS_336` (Debezium Server writes temporary files under 
 
 **Tests.** The SQL (T022), validation (T052) and environment-default (T053) cases are in
 `tests/cdc.tftest.hcl` rather than spread across the existing files; `tests/cdc_dms.tftest.hcl` and
-`tests/cdc_debezium.tftest.hcl` test the submodules standalone with mock providers. The Terratest
-standalone fixtures of T057/T058 were not created (the mock tests cover standalone use), and
-`examples/complete` now uses mode `external`, so `TestTerraformCdcNone` plans `examples/defaults` only.
-Live read-only plans of `examples/cdc-external`, `cdc-dms` and `cdc-debezium` succeeded (24, 61 and 65
-resources).
+`tests/cdc_debezium.tftest.hcl` test the submodules standalone. All `tests/` files plan with real
+providers (CI assumes the AWS role for them); overrides stand in only for made-up network fixtures,
+snapshots, the placeholder account and computed values the assertions read. Terratest plans every example
+plus two standalone fixtures, `test/fixtures/cdc-dms-standalone` and `test/fixtures/cdc-debezium-standalone`
+(placeholder ARNs, real subnets, planned only), and checks each CDC plan's JSON for credentials planned as
+values. `examples/complete` uses mode `external`, so `TestTerraformCdcNone` plans `examples/defaults` only.
+
+**Changes after the PR #3 review (2026-12-28).**
+- Producers (DMS task, Debezium service) depend on the whole delivery module, so they start only after the
+  channel exists; channels do not backfill.
+- `tables.all = true` grants `pg_read_all_data` to both alternating users (revoked otherwise), so the
+  snapshot reads every schema. *Provisional*: the master user's right to grant it is confirmed in T067.
+- Debezium gets the same selection as the publication through `table.include.list`, so its initial snapshot
+  reads only the captured tables.
+- The DMS task no longer ignores `replication_task_settings`. *Provisional*: no perpetual diff is confirmed
+  in T067.
+- The channel log group is named per pipeline (`/aws/cdc/<prefix>/<pipeline>/channel`).
+- The CDC idle floor in the cost estimate covers tier-1 readers as well as the writer.
+- `cdc_replicator` is reserved only with CDC on; IPv6 external CIDRs and repeated or already-allowed
+  external security groups are rejected by validation; 4 vCPU Debezium tasks accept 8–30 GiB.
+- The CDC log groups join the key policy only when a pipeline exists, so mode `none` changes nothing.
+- The S3 gateway endpoint for Debezium falls back to the VPC's main route table for subnets with no
+  association (found by the standalone fixture).
+
+**Fixes outside CDC found by the real-provider tests.** The provisioned Aurora price lookup filtered on
+`usagetype`, which AWS abbreviates (`db.r7g.xlarge` is billed as `InstanceUsage:db.r7g.xl`), so every
+`xlarge` class failed the plan. It now filters on `instanceType` and `storage`, validated in 35 regions.
+
+**Deferred items (beads).** Kafka-based `debezium` variant (`pgaurora-bn2n`), fallback F2 EFS offset store
+(`pgaurora-dvt0`, not needed per S3 offline), Aurora PostgreSQL to S3 Tables managed mode (`pgaurora-x9l7`).
 
 ## Complexity Tracking
 
