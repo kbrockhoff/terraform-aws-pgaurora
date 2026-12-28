@@ -52,9 +52,15 @@ data "aws_pricing_product" "aurora_instance_hours" {
     value = "Aurora PostgreSQL"
   }
 
+  # Not usagetype: it abbreviates the size (db.r7g.xlarge is billed as InstanceUsage:db.r7g.xl)
   filters {
-    field = "usagetype"
-    value = "${local.aurora_usage_prefix}${var.aurora_io_optimized ? "InstanceUsageIOOptimized" : "InstanceUsage"}:${var.aurora_instance_class}"
+    field = "instanceType"
+    value = var.aurora_instance_class
+  }
+
+  filters {
+    field = "storage"
+    value = var.aurora_io_optimized ? "Aurora IO Optimization Mode" : "EBS Only"
   }
 
   filters {

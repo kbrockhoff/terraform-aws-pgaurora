@@ -71,7 +71,7 @@ lint: ## Run TFLint on all Terraform files
 	fi
 
 ##@ Testing
-test-unit: ## Run mock-provider terraform tests in tests/ (no AWS credentials needed)
+test-unit: check-aws ## Run terraform tests in tests/ against real providers (needs an AWS session)
 	@echo "$(CYAN)Running terraform test...$(RESET)"
 	@terraform init -backend=false -input=false > /dev/null
 	@terraform test

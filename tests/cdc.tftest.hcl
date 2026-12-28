@@ -1,66 +1,40 @@
-# Mock providers: no AWS credentials or network access needed
-mock_provider "aws" {
-  mock_data "aws_caller_identity" {
-    defaults = { account_id = "123456789012" }
-  }
-  mock_data "aws_partition" {
-    defaults = { partition = "aws", dns_suffix = "amazonaws.com", reverse_dns_prefix = "com.amazonaws" }
-  }
-  mock_data "aws_region" {
-    defaults = { region = "us-east-1" }
-  }
-  mock_data "aws_vpc" {
-    defaults = {
-      cidr_block = "10.0.0.0/16"
-      cidr_block_associations = [
-        { association_id = "vpc-cidr-assoc-1", cidr_block = "10.0.0.0/16", state = "associated" },
-        { association_id = "vpc-cidr-assoc-2", cidr_block = "100.64.0.0/16", state = "associated" },
-      ]
-    }
-  }
-  mock_data "aws_rds_engine_version" {
-    defaults = { version_actual = "17.4", parameter_group_family = "aurora-postgresql17" }
-  }
-  mock_data "aws_rds_orderable_db_instance" {
-    defaults = { instance_class = "db.r8g.large" }
-  }
-  mock_data "aws_iam_policy_document" {
-    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
-  }
-  mock_resource "aws_kms_key" {
-    defaults = { arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555" }
-  }
-  mock_resource "aws_iam_role" {
-    defaults = { arn = "arn:aws:iam::123456789012:role/test-rds-monitoring" }
-  }
-  mock_resource "aws_sns_topic" {
-    defaults = { arn = "arn:aws:sns:us-east-1:123456789012:test-alarms" }
-  }
-  mock_resource "aws_security_group" {
-    defaults = { id = "sg-0123456789abcdef0" }
-  }
-  mock_resource "aws_kinesis_stream" {
-    defaults = { arn = "arn:aws:kinesis:us-east-1:123456789012:stream/test-cdc" }
-  }
-  mock_resource "aws_secretsmanager_secret" {
-    defaults = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test/users/cdc_replicator-AbCdEf" }
-  }
-  mock_resource "aws_rds_cluster" {
-    defaults = {
-      arn                 = "arn:aws:rds:us-east-1:123456789012:cluster:test"
-      cluster_resource_id = "cluster-ABCDEFGHIJKLMNOP"
-      master_user_secret  = [{ secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!cluster-1", kms_key_id = "k", secret_status = "active" }]
-    }
+# Real providers: tests plan against a live AWS session (AWS_PROFILE or CI's OIDC role).
+# Overrides below stand in only for what cannot exist in that account.
+provider "aws" {
+  region = "us-east-1"
+}
+
+provider "aws" {
+  alias  = "pricing"
+  region = "us-east-1"
+}
+
+provider "awscc" {
+  region = "us-east-1"
+}
+
+# Fixtures use the placeholder account 123456789012 in ARNs (table bucket, ECR image, alarms),
+# so tests pass in any account; the module checks such ARNs against the caller's account
+override_data {
+  target = data.aws_caller_identity.current
+  values = { account_id = "123456789012" }
+}
+
+# The subnets below are not real, so neither is their VPC
+override_data {
+  target = data.aws_vpc.database
+  values = {
+    id         = "vpc-1"
+    cidr_block = "10.0.0.0/16"
+    cidr_block_associations = [
+      { association_id = "vpc-cidr-assoc-1", cidr_block = "10.0.0.0/16", state = "associated" },
+      { association_id = "vpc-cidr-assoc-2", cidr_block = "100.64.0.0/16", state = "associated" },
+    ]
   }
 }
 
-mock_provider "aws" {
-  alias = "pricing"
-}
-
-mock_provider "awscc" {}
-
-# Three database subnets in three Availability Zones
+# Made-up database subnets in three Availability Zones (these four overrides), so tests do not
+# depend on the account's network
 override_data {
   target = data.aws_subnets.database
   values = { ids = ["subnet-a", "subnet-b", "subnet-c"] }
@@ -83,30 +57,6 @@ override_data {
 
 variables {
   name_prefix = "test"
-}
-
-override_resource {
-  target          = aws_rds_cluster.main
-  override_during = plan
-  values = {
-    master_username     = "postgres"
-    endpoint            = "test.cluster-abc.us-east-1.rds.amazonaws.com"
-    cluster_resource_id = "cluster-ABCDEFGHIJKLMNOP"
-    arn                 = "arn:aws:rds:us-east-1:123456789012:cluster:test"
-    master_user_secret  = [{ secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!cluster-1", kms_key_id = "k", secret_status = "active" }]
-  }
-}
-
-override_resource {
-  target          = aws_security_group.cluster
-  override_during = plan
-  values          = { id = "sg-0aaaaaaaaaaaaaaaa" }
-}
-
-override_resource {
-  target          = aws_secretsmanager_secret.password_user
-  override_during = plan
-  values          = { arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test/users/cdc_replicator-AbCdEf" }
 }
 
 # ----
@@ -289,11 +239,6 @@ run "debezium_wiring" {
       table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
       namespace        = "lake_raw"
     }
-  }
-
-  override_data {
-    target = module.cdc_debezium[0].data.aws_subnet.this
-    values = { availability_zone = "us-east-1a" }
   }
 
   assert {

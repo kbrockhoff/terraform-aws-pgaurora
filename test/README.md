@@ -11,6 +11,8 @@ Only runs `terraform plan` to keep tests fast. Recommend running `terraform appl
 | `TestTerraformCdcDmsExample` | `cdc-dms` | `test-cdc-dms` |
 | `TestTerraformCdcDebeziumExample` | `cdc-debezium` | `test-cdc-debezium` |
 
-Mock-provider tests that need no AWS credentials live in `../tests` and run with `make test-unit`
-(`terraform test`). The CDC submodules are tested standalone there (`tests/cdc_dms.tftest.hcl`,
+Plan-only `terraform test` files live in `../tests` and run with `make test-unit`. They use real
+providers, so they need an AWS session too; overrides stand in only for fixtures that cannot exist
+in the account (made-up subnets, VPC, route tables and snapshots, the placeholder account ID) and
+for computed values the assertions check. The CDC submodules are tested standalone there (`tests/cdc_dms.tftest.hcl`,
 `tests/cdc_debezium.tftest.hcl`).

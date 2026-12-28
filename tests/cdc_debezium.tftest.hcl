@@ -1,36 +1,13 @@
-# modules/cdc-debezium on its own, with mock providers
-mock_provider "aws" {
-  mock_data "aws_caller_identity" {
-    defaults = { account_id = "123456789012" }
-  }
-  mock_data "aws_partition" {
-    defaults = { partition = "aws", dns_suffix = "amazonaws.com", reverse_dns_prefix = "com.amazonaws" }
-  }
-  mock_data "aws_region" {
-    defaults = { region = "us-east-1" }
-  }
-  mock_data "aws_iam_policy_document" {
-    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
-  }
-  mock_resource "aws_iam_role" {
-    defaults = { arn = "arn:aws:iam::123456789012:role/test-cdc-debezium" }
-  }
-  mock_resource "aws_kinesis_stream" {
-    defaults = { arn = "arn:aws:kinesis:us-east-1:123456789012:stream/test-cdc-debezium", name = "test-cdc-debezium" }
-  }
-  mock_resource "aws_security_group" {
-    defaults = { id = "sg-0123456789abcdef0" }
-  }
-  mock_resource "aws_ecs_cluster" {
-    defaults = { arn = "arn:aws:ecs:us-east-1:123456789012:cluster/test-cdc-debezium", name = "test-cdc-debezium" }
-  }
-  mock_resource "aws_ecs_service" {
-    defaults = { id = "arn:aws:ecs:us-east-1:123456789012:service/test-cdc-debezium/test-cdc-debezium", name = "test-cdc-debezium" }
-  }
+# Real providers: tests plan against a live AWS session (AWS_PROFILE or CI's OIDC role).
+provider "aws" {
+  region = "us-east-1"
 }
 
-mock_provider "awscc" {}
+provider "awscc" {
+  region = "us-east-1"
+}
 
+# Made-up subnets in two Availability Zones (these two overrides)
 override_data {
   target = data.aws_subnet.this["subnet-a"]
   values = { availability_zone = "us-east-1a" }
@@ -39,6 +16,19 @@ override_data {
 override_data {
   target = data.aws_subnet.this["subnet-b"]
   values = { availability_zone = "us-east-1b" }
+}
+
+# Fixtures use the placeholder account 123456789012 in ARNs (table bucket, ECR image, alarms),
+# so tests pass in any account; the module checks such ARNs against the caller's account
+override_data {
+  target = data.aws_caller_identity.current
+  values = { account_id = "123456789012" }
+}
+
+# The subnets are not real, so neither are their route tables
+override_data {
+  target = data.aws_route_table.subnet
+  values = { id = "rtb-0aaaaaaaaaaaaaaaa" }
 }
 
 variables {

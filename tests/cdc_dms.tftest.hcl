@@ -1,29 +1,11 @@
-# modules/cdc-dms on its own, with mock providers
-mock_provider "aws" {
-  mock_data "aws_caller_identity" {
-    defaults = { account_id = "123456789012" }
-  }
-  mock_data "aws_partition" {
-    defaults = { partition = "aws", dns_suffix = "amazonaws.com", reverse_dns_prefix = "com.amazonaws" }
-  }
-  mock_data "aws_region" {
-    defaults = { region = "us-east-1" }
-  }
-  mock_data "aws_iam_policy_document" {
-    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
-  }
-  mock_resource "aws_iam_role" {
-    defaults = { arn = "arn:aws:iam::123456789012:role/test-cdc-dms" }
-  }
-  mock_resource "aws_kinesis_stream" {
-    defaults = { arn = "arn:aws:kinesis:us-east-1:123456789012:stream/test-cdc-dms" }
-  }
-  mock_resource "aws_security_group" {
-    defaults = { id = "sg-0123456789abcdef0" }
-  }
+# Real providers: tests plan against a live AWS session (AWS_PROFILE or CI's OIDC role).
+provider "aws" {
+  region = "us-east-1"
 }
 
-mock_provider "awscc" {}
+provider "awscc" {
+  region = "us-east-1"
+}
 
 variables {
   name_prefix = "test"
