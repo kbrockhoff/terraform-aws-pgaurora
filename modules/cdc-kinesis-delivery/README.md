@@ -27,8 +27,8 @@ one is kept for history (or removed with `remove_table_on_destroy`). On destroy 
 | Name | Version |
 | ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.11 |
-| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.50, < 7.0 |
-| <a name="requirement_awscc"></a> [awscc](#requirement\_awscc) | >= 1.112, < 2.0 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.50 |
+| <a name="requirement_awscc"></a> [awscc](#requirement\_awscc) | >= 1.112 |
 
 ## Providers
 

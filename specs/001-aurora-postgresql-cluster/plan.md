@@ -41,7 +41,8 @@ protection and alarms.
 scale to zero are available. GovCloud and China need the regional rotation application ARN; see Security.)
 **IaC Tool**: Terraform `>= 1.11`. The floor comes from write-only arguments (`secret_string_wo`) and ephemeral
 resources. CI tests `1.11.4` and `latest` (1.17.3 as of 2026-12-26).
-**Provider Versions**: `hashicorp/aws >= 6.0, < 7.0` in the root module and every submodule. The latest
+**Provider Versions**: `hashicorp/aws >= 6.50` (minimum only, no upper bound; see pgaurora-6qzn) in the
+root module and every submodule. The latest
 release is 6.75.0. Version 6.x is needed for:
 - `aws_db_proxy.default_auth_scheme`, used for end-to-end IAM authentication through the proxy
 - `serverlessv2_scaling_configuration.min_capacity = 0` with `seconds_until_auto_pause`
@@ -578,7 +579,7 @@ specs/001-aurora-postgresql-cluster/
 
 ```text
 ./                                   # Root module: kbrockhoff/pgaurora/aws
-├── versions.tf                      # terraform >= 1.11; aws >= 6.0, < 7.0; aws.pricing alias
+├── versions.tf                      # terraform >= 1.11; aws >= 6.50; aws.pricing alias
 ├── variables.tf                     # enabled, name_prefix, tags, data_tags, environment_type,
 │                                    # networktags_name, cluster_config, network_config, encryption_config,
 │                                    # users_config, extensions, setup_config, monitoring_config,

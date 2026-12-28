@@ -10,9 +10,9 @@ modules, best practices and references. `plan.md` holds the decisions and `archi
 ### 1.1 Cloud provider, IaC tool and providers
 
 - **Decision**: AWS, Terraform >= 1.11, with these providers:
-  - `hashicorp/aws` `>= 6.50, < 7.0` (latest 6.75.0)
-  - `hashicorp/awscc` `>= 1.112, < 2.0` (latest 1.112.0)
-  - `hashicorp/random` `>= 3.7, < 4.0`
+  - `hashicorp/aws` `>= 6.50` (latest 6.75.0)
+  - `hashicorp/awscc` `>= 1.112` (latest 1.112.0)
+  - `hashicorp/random` `>= 3.7`
 - **Rationale**: unchanged from 001. `awscc` is the only provider with the Kinesis channel resource
   (`awscc_kinesis_channel`, backed by `AWS::Kinesis::Channel`). Every other resource exists in
   `hashicorp/aws`: DMS, Kinesis streams and resource policies, ECS, ECR pull-through cache rules and

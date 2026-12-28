@@ -102,7 +102,7 @@ These policies were verified with a live apply and destroy as the deployer role,
 | Name | Version |
 | ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.11 |
-| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.50, < 7.0 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.50 |
 
 ## Providers
 

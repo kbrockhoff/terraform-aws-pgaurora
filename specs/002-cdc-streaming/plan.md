@@ -58,11 +58,13 @@ every Kinesis region except `mx-central-1`. The README publishes the region list
 **IaC Tool**: Terraform >= 1.11, unchanged.
 
 **Provider Versions**:
-- `hashicorp/aws` `>= 6.50, < 7.0`, unchanged (latest is 6.75.0). It covers DMS, Kinesis streams, ECS,
+- `hashicorp/aws` `>= 6.50`, with no upper bound (latest is 6.75.0). It covers DMS, Kinesis streams, ECS,
   ECR pull-through cache and creation templates, EventBridge Scheduler, Glue Schema Registry, S3 Tables
   namespaces and VPC endpoints.
-- `hashicorp/awscc` `>= 1.112, < 2.0` (new), only for `awscc_kinesis_channel`.
-- `hashicorp/random` `>= 3.7, < 4.0`, unchanged.
+- `hashicorp/awscc` `>= 1.112` (new), only for `awscc_kinesis_channel`.
+- `hashicorp/random` `>= 3.7`.
+- Constraints set minimums only, so consumers can take a new provider major version without waiting for a
+  module release (pgaurora-6qzn).
 
 **Module Versions**: no third-party modules (Principle VII).
 
@@ -467,7 +469,7 @@ specs/002-cdc-streaming/
 
 ```text
 .
-├── versions.tf                  # + hashicorp/awscc >= 1.112, < 2.0
+├── versions.tf                  # + hashicorp/awscc >= 1.112
 ├── variables.tf                 # + cdc_config with validations
 ├── locals.tf                    # + CDC environment defaults
 ├── parameter-groups.tf          # + logical replication parameters when mode != none
