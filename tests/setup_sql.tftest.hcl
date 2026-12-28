@@ -49,6 +49,8 @@ mock_provider "aws" {
   alias = "pricing"
 }
 
+mock_provider "awscc" {}
+
 # Three database subnets in three Availability Zones
 override_data {
   target = data.aws_subnets.database
