@@ -22,7 +22,7 @@ resource "aws_ecs_service" "this" {
   }
 
   network_configuration {
-    subnets          = var.network.subnet_ids
+    subnets          = local.subnet_ids
     security_groups  = [aws_security_group.pipeline[0].id]
     assign_public_ip = false
   }

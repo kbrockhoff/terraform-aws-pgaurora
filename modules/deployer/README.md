@@ -137,10 +137,11 @@ No modules.
 | <a name="input_cdc_table_bucket_arns"></a> [cdc\_table\_bucket\_arns](#input\_cdc\_table\_bucket\_arns) | S3 table buckets the CDC pipelines write to (cdc\_config.table\_bucket\_arn). Empty allows any table bucket in the account and region. | `list(string)` | `[]` | no |
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources. | `bool` | `true` | no |
 | <a name="input_iam_role_name"></a> [iam\_role\_name](#input\_iam\_role\_name) | Name of an existing IAM role to attach the policies to, typically the role\_name output of terraform-aws-cicdrole. Leave empty to only create the policies. | `string` | `""` | no |
+| <a name="input_networktags_name"></a> [networktags\_name](#input\_networktags\_name) | Name of the network tags key; the VPC is found by the value 'standard' when vpc\_id is empty | `string` | `"NetworkTags"` | no |
 | <a name="input_partition"></a> [partition](#input\_partition) | AWS partition | `string` | `"aws"` | no |
 | <a name="input_schema_migrations_enabled"></a> [schema\_migrations\_enabled](#input\_schema\_migrations\_enabled) | Add the policy for modules/schema-migrations instances (named <name\_prefix>-<instance>-migrate): ECS cluster and task definition, artifact bucket, roles, ECR pull-through cache, run configuration parameter, metric filters and the drift schedule. The security group, log group and alarm are covered by the network and main policies. | `bool` | `false` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags/labels to apply to all resources. | `map(string)` | `{}` | no |
-| <a name="input_vpc_id"></a> [vpc\_id](#input\_vpc\_id) | ID of the VPC the parent module deploys the cluster into. Allows deleting the password rotator's lingering Lambda network interfaces in that VPC only; empty grants no network interface deletion. | `string` | `""` | no |
+| <a name="input_vpc_id"></a> [vpc\_id](#input\_vpc\_id) | ID of the VPC the parent module deploys the cluster into. Allows deleting the password rotator's lingering Lambda network interfaces in that VPC only. Empty uses the VPC tagged <networktags\_name> = "standard"; with no such VPC, no network interface deletion is granted. | `string` | `""` | no |
 
 ## Outputs
 

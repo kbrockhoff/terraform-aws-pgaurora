@@ -12,7 +12,7 @@ resource "aws_security_group" "rotator" {
 
   name        = "${var.name_prefix}-pwrotator"
   description = "Password rotation function for ${var.name_prefix}"
-  vpc_id      = var.vpc_id
+  vpc_id      = local.vpc_id
 
   tags = merge(var.tags, {
     Name = "${var.name_prefix}-pwrotator"
@@ -76,7 +76,7 @@ resource "aws_serverlessapplicationrepository_cloudformation_stack" "rotator" {
   parameters = {
     endpoint              = "https://secretsmanager.${data.aws_region.current.region}.${data.aws_partition.current.dns_suffix}"
     functionName          = local.function_name
-    vpcSubnetIds          = join(",", var.subnet_ids)
+    vpcSubnetIds          = join(",", local.subnet_ids)
     vpcSecurityGroupIds   = aws_security_group.rotator[0].id
     kmsKeyArn             = var.kms_key_arn
     masterSecretArn       = var.master_secret_arn

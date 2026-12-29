@@ -70,21 +70,27 @@ variable "source_database" {
   })
 }
 
+variable "networktags_name" {
+  description = "Name of the network tags key: the VPC is found by the value 'standard', subnets by 'nonroutable'"
+  type        = string
+  default     = "NetworkTags"
+  nullable    = false
+}
+
 variable "network" {
   description = <<-EOT
     VPC and private subnets the Debezium task runs in (2 or more Availability Zones for UAT and above).
+    Defaults: the VPC tagged <networktags_name> = "standard" and its subnets tagged "nonroutable";
+    vpc_id and subnet_ids override them (explicit subnets also set the VPC).
     The module creates no VPC endpoints: the subnets must reach Secrets Manager, Kinesis, CloudWatch Logs,
     ECR and S3 (image layers) through the VPC's own endpoints or NAT.
   EOT
   type = object({
-    vpc_id     = string
-    subnet_ids = list(string)
+    vpc_id     = optional(string, "")
+    subnet_ids = optional(list(string), [])
   })
-
-  validation {
-    condition     = length(var.network.subnet_ids) >= 1
-    error_message = "network.subnet_ids must list at least 1 subnet."
-  }
+  default  = {}
+  nullable = false
 }
 
 variable "cluster_ingress" {

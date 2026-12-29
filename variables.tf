@@ -44,7 +44,7 @@ variable "environment_type" {
 }
 
 variable "networktags_name" {
-  description = "Name of the network tags key used for subnet classification. Database subnets are found by the value 'database', client subnets by 'nonroutable'."
+  description = "Name of the network tags key used for network classification. The VPC is found by the value 'standard', database subnets by 'database', client subnets (Lambda, ECS, DMS) by 'nonroutable'."
   type        = string
   default     = "NetworkTags"
 
@@ -171,8 +171,11 @@ variable "cluster_config" {
 
 variable "network_config" {
   description = <<-EOT
-    Network placement and access.
-    - subnet_ids: explicit database subnet IDs. Empty uses subnets tagged <networktags_name> = "database".
+    Network placement and access. By default everything is found by the <networktags_name> tag.
+    - vpc_id: the VPC. Empty uses the VPC tagged <networktags_name> = "standard", or the VPC of
+      subnet_ids when those are given.
+    - subnet_ids: explicit database subnet IDs. Empty uses the VPC's subnets tagged
+      <networktags_name> = "database".
     - client_subnet_ids: subnets for the database clients the module runs (password rotation function,
       DMS replication instance, Debezium tasks). Empty uses the VPC's subnets tagged
       <networktags_name> = "nonroutable". They must reach AWS APIs through the VPC's endpoints or NAT;
@@ -181,6 +184,7 @@ variable "network_config" {
     - allowed_cidr_blocks: IPv4 CIDR blocks admitted on the database port. Empty by default.
   EOT
   type = object({
+    vpc_id                     = optional(string, "")
     subnet_ids                 = optional(list(string), [])
     client_subnet_ids          = optional(list(string), [])
     allowed_security_group_ids = optional(list(string), [])

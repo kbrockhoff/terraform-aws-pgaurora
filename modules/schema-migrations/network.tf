@@ -10,7 +10,7 @@ resource "aws_security_group" "runner" {
 
   name        = local.base_name
   description = "Schema migration runner tasks for ${var.name_prefix} (${var.instance_name})"
-  vpc_id      = var.network.vpc_id
+  vpc_id      = local.vpc_id
 
   tags = merge(local.tags, {
     Name = local.base_name
@@ -18,6 +18,10 @@ resource "aws_security_group" "runner" {
 
   lifecycle {
     create_before_destroy = true
+    precondition {
+      condition     = !var.enabled || length(local.subnet_ids) >= 1
+      error_message = "No subnets for the runner: tag subnets in the VPC <networktags_name> = nonroutable, or set network.subnet_ids."
+    }
   }
 }
 

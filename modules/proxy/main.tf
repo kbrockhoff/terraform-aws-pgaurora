@@ -23,7 +23,7 @@ resource "aws_db_proxy" "main" {
   engine_family          = "POSTGRESQL"
   default_auth_scheme    = "IAM_AUTH"
   role_arn               = aws_iam_role.proxy[0].arn
-  vpc_subnet_ids         = var.subnet_ids
+  vpc_subnet_ids         = local.subnet_ids
   vpc_security_group_ids = [aws_security_group.proxy[0].id]
   require_tls            = true
   idle_client_timeout    = var.pool_config.idle_client_timeout
@@ -76,7 +76,7 @@ resource "aws_db_proxy_endpoint" "reader" {
 
   db_proxy_name          = aws_db_proxy.main[0].name
   db_proxy_endpoint_name = "${var.name_prefix}-proxy-ro"
-  vpc_subnet_ids         = var.subnet_ids
+  vpc_subnet_ids         = local.subnet_ids
   vpc_security_group_ids = [aws_security_group.proxy[0].id]
   target_role            = "READ_ONLY"
 

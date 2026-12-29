@@ -7,11 +7,32 @@ data "aws_partition" "current" {}
 data "aws_region" "current" {}
 
 # ----
-# Network: database subnets found by NetworkTags unless given explicitly (FR-015)
+# Network (FR-015): the VPC tagged <networktags_name> = "standard", its subnets tagged "database" for the
+# cluster and "nonroutable" for the clients below. Each can be given instead (network_config); explicit
+# database subnets also set the VPC when network_config.vpc_id is empty.
 # ----
+
+data "aws_vpc" "standard" {
+  count = var.enabled && var.network_config.vpc_id == "" && length(var.network_config.subnet_ids) == 0 ? 1 : 0
+
+  tags = {
+    (var.networktags_name) = "standard"
+  }
+}
+
+data "aws_subnet" "given" {
+  count = var.enabled && var.network_config.vpc_id == "" && length(var.network_config.subnet_ids) > 0 ? 1 : 0
+
+  id = var.network_config.subnet_ids[0]
+}
 
 data "aws_subnets" "database" {
   count = var.enabled && length(var.network_config.subnet_ids) == 0 ? 1 : 0
+
+  filter {
+    name   = "vpc-id"
+    values = [local.vpc_id]
+  }
 
   filter {
     name   = "tag:${var.networktags_name}"
@@ -21,7 +42,7 @@ data "aws_subnets" "database" {
 
 locals {
   subnet_ids = var.enabled ? (
-    length(var.network_config.subnet_ids) > 0 ? var.network_config.subnet_ids : data.aws_subnets.database[0].ids
+    length(var.network_config.subnet_ids) > 0 ? var.network_config.subnet_ids : sort(data.aws_subnets.database[0].ids)
   ) : []
 }
 
@@ -32,7 +53,11 @@ data "aws_subnet" "database" {
 }
 
 locals {
-  vpc_id             = var.enabled ? one(distinct([for s in data.aws_subnet.database : s.vpc_id])) : ""
+  vpc_id = !var.enabled ? "" : (
+    var.network_config.vpc_id != "" ? var.network_config.vpc_id :
+    length(var.network_config.subnet_ids) > 0 ? data.aws_subnet.given[0].vpc_id :
+    data.aws_vpc.standard[0].id
+  )
   availability_zones = sort(distinct([for s in data.aws_subnet.database : s.availability_zone]))
 }
 
@@ -59,7 +84,7 @@ locals {
   # Every client is a password user's consumer: the rotation function, and the CDC pipelines through
   # the replication user
   client_subnet_ids = var.enabled && local.has_password_users ? (
-    length(var.network_config.client_subnet_ids) > 0 ? var.network_config.client_subnet_ids : data.aws_subnets.client[0].ids
+    length(var.network_config.client_subnet_ids) > 0 ? var.network_config.client_subnet_ids : sort(data.aws_subnets.client[0].ids)
   ) : []
 }
 

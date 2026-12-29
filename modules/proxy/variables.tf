@@ -29,19 +29,25 @@ variable "cluster_security_group_id" {
   type        = string
 }
 
-variable "subnet_ids" {
-  description = "Private subnet IDs for the proxy, in at least 2 Availability Zones"
-  type        = list(string)
+variable "networktags_name" {
+  description = "Name of the network tags key: the VPC is found by the value 'standard', subnets by 'database'"
+  type        = string
+  default     = "NetworkTags"
+  nullable    = false
+}
 
-  validation {
-    condition     = length(var.subnet_ids) >= 2
-    error_message = "The proxy needs at least 2 subnets."
-  }
+variable "subnet_ids" {
+  description = "Subnet IDs for the proxy. Empty uses the VPC's subnets tagged <networktags_name> = \"database\". They must reach the AWS APIs the module needs through VPC endpoints or NAT."
+  type        = list(string)
+  default     = []
+  nullable    = false
 }
 
 variable "vpc_id" {
-  description = "ID of the VPC containing the subnets"
+  description = "VPC ID. Empty uses the VPC tagged <networktags_name> = \"standard\", or the VPC of subnet_ids when given."
   type        = string
+  default     = ""
+  nullable    = false
 }
 
 variable "db_port" {

@@ -47,8 +47,15 @@ variable "account_id" {
   }
 }
 
+variable "networktags_name" {
+  description = "Name of the network tags key; the VPC is found by the value 'standard' when vpc_id is empty"
+  type        = string
+  default     = "NetworkTags"
+  nullable    = false
+}
+
 variable "vpc_id" {
-  description = "ID of the VPC the parent module deploys the cluster into. Allows deleting the password rotator's lingering Lambda network interfaces in that VPC only; empty grants no network interface deletion."
+  description = "ID of the VPC the parent module deploys the cluster into. Allows deleting the password rotator's lingering Lambda network interfaces in that VPC only. Empty uses the VPC tagged <networktags_name> = \"standard\"; with no such VPC, no network interface deletion is granted."
   type        = string
   default     = ""
 

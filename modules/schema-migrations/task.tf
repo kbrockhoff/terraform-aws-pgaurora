@@ -84,8 +84,8 @@ resource "aws_ecs_task_definition" "this" {
       error_message = "execution timeouts must satisfy lock_timeout < statement_timeout < run_timeout."
     }
     precondition {
-      condition     = !local.env.enhanced || length(var.network.subnet_ids) >= 2
-      error_message = "UAT, Production and MissionCritical need at least 2 subnets (network.subnet_ids) in different Availability Zones."
+      condition     = !local.env.enhanced || length(local.subnet_ids) >= 2
+      error_message = "UAT, Production and MissionCritical need at least 2 subnets (tagged nonroutable, or network.subnet_ids) in different Availability Zones."
     }
   }
 

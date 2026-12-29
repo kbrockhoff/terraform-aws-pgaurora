@@ -3,7 +3,7 @@ data "aws_partition" "current" {}
 data "aws_region" "current" {}
 
 data "aws_subnet" "this" {
-  for_each = var.enabled ? toset(var.network.subnet_ids) : toset([])
+  for_each = var.enabled ? toset(local.subnet_ids) : toset([])
 
   id = each.value
 }

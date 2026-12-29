@@ -67,10 +67,7 @@ module "migrations" {
     migrator_username    = local.migrator
     migrator_connect_arn = module.main.app_user_connect_arns[local.migrator]
   }
-  network = {
-    vpc_id     = module.main.vpc_id
-    subnet_ids = module.main.subnet_ids
-  }
+  # network: the VPC tagged NetworkTags = standard and its subnets tagged nonroutable (the defaults)
   kms_key_arn     = module.main.kms_key_arn
   managed_schemas = ["app"]
 

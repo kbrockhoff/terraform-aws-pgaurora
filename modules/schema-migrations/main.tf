@@ -45,7 +45,7 @@ resource "aws_ssm_parameter" "config" {
     cluster_arn       = local.ecs_cluster_arn
     task_family       = aws_ecs_task_definition.this[0].family
     container_name    = local.container_name
-    subnet_ids        = var.network.subnet_ids
+    subnet_ids        = local.subnet_ids
     security_group_id = aws_security_group.runner[0].id
     bucket            = aws_s3_bucket.artifacts[0].bucket
     log_group         = aws_cloudwatch_log_group.this[0].name

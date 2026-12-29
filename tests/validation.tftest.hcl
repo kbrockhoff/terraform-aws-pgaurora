@@ -23,6 +23,11 @@ override_data {
 # Made-up database subnets in three Availability Zones (these four overrides), so tests do not
 # depend on the account's network
 override_data {
+  target = data.aws_vpc.standard
+  values = { id = "vpc-1" }
+}
+
+override_data {
   target = data.aws_subnets.database
   values = { ids = ["subnet-a", "subnet-b", "subnet-c"] }
 }
@@ -170,6 +175,12 @@ run "mission_critical_needs_three_azs" {
 
 run "single_az_rejected" {
   command = plan
+
+  override_data {
+    target = data.aws_subnet.given[0]
+    values = { vpc_id = "vpc-1" }
+  }
+
   variables {
     network_config = { subnet_ids = ["subnet-a"] }
   }

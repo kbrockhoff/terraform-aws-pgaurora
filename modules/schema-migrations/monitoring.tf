@@ -77,7 +77,7 @@ resource "aws_scheduler_schedule" "drift" {
       task_count          = 1
 
       network_configuration {
-        subnets          = var.network.subnet_ids
+        subnets          = local.subnet_ids
         security_groups  = [aws_security_group.runner[0].id]
         assign_public_ip = false
       }

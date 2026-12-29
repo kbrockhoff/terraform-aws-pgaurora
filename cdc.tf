@@ -100,9 +100,10 @@ module "cdc_dms" {
   tags             = local.common_tags
   data_tags        = var.data_tags
 
-  source_database = merge(local.cdc_source_database, { heartbeat_schema = "dms_cdc" })
-  network         = local.cdc_network
-  kms_key_arn     = local.kms_key_id
+  source_database  = merge(local.cdc_source_database, { heartbeat_schema = "dms_cdc" })
+  network          = local.cdc_network
+  networktags_name = var.networktags_name
+  kms_key_arn      = local.kms_key_id
   # The root owns the cluster ingress rule (aws_vpc_security_group_ingress_rule.cdc_from_pipeline)
   cluster_ingress = false
 
@@ -137,10 +138,11 @@ module "cdc_debezium" {
     publication_name = local.cdc_publication_name
     offsets_schema   = "debezium_cdc"
   })
-  tables          = local.cdc_tables
-  network         = local.cdc_network
-  kms_key_arn     = local.kms_key_id
-  cluster_ingress = false
+  tables           = local.cdc_tables
+  network          = local.cdc_network
+  networktags_name = var.networktags_name
+  kms_key_arn      = local.kms_key_id
+  cluster_ingress  = false
 
   table_bucket_arn = var.cdc_config.table_bucket_arn
   delivery         = local.cdc_delivery
