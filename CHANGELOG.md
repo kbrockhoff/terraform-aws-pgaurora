@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.0](https://github.com/kbrockhoff/terraform-aws-pgaurora/compare/v0.1.0...v0.2.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cdc:** the module now requires the hashicorp/awscc provider (>= 1.112); consumers must configure provider "awscc" {} even with CDC off.
+
+### Features
+
+* **cdc:** add change data capture with external, dms and debezium modes ([9987e86](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/9987e86a1a83cea9a1ae0f682c87af389f65cf98))
+* **cdc:** add change data capture with external, dms and debezium modes ([9fde7ff](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/9fde7ff431351534a8569509aec59b7f95f7a79f))
+* **cdc:** deliver DMS through Firehose, drop module VPC endpoints, seed SCRAM passwords ([177ee24](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/177ee24afedb3f25963db5e8045c8a94b07d4e65))
+
+
+### Bug Fixes
+
+* **cdc:** address PR [#3](https://github.com/kbrockhoff/terraform-aws-pgaurora/issues/3) review findings ([ed8b228](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/ed8b2282cef7f78cd4b75a9042642b105b35d533))
+* **cdc:** reject duplicate external source groups by validation ([c155cdf](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/c155cdf4718080356d15fad60dab4b345be6fa24))
+
 ## 0.1.0 (2026-12-26)
 
 
