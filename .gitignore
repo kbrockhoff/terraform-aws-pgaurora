@@ -54,3 +54,8 @@ terraform.rc
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Lambda packages built by archive_file (Firehose record transform)
+.build/
+__pycache__/
+*.pyc

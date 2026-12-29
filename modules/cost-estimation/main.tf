@@ -52,9 +52,15 @@ data "aws_pricing_product" "aurora_instance_hours" {
     value = "Aurora PostgreSQL"
   }
 
+  # Not usagetype: it abbreviates the size (db.r7g.xlarge is billed as InstanceUsage:db.r7g.xl)
   filters {
-    field = "usagetype"
-    value = "${local.aurora_usage_prefix}${var.aurora_io_optimized ? "InstanceUsageIOOptimized" : "InstanceUsage"}:${var.aurora_instance_class}"
+    field = "instanceType"
+    value = var.aurora_instance_class
+  }
+
+  filters {
+    field = "storage"
+    value = var.aurora_io_optimized ? "Aurora IO Optimization Mode" : "EBS Only"
   }
 
   filters {
@@ -65,7 +71,7 @@ data "aws_pricing_product" "aurora_instance_hours" {
 
 # Serverless v2 capacity (ACU-hours)
 data "aws_pricing_product" "aurora_serverless_acu_hours" {
-  count = local.pricing_enabled && var.aurora_serverless_acu_hours > 0 ? 1 : 0
+  count = local.pricing_enabled && local.aurora_serverless_lookup ? 1 : 0
 
   service_code = "AmazonRDS"
 
@@ -339,6 +345,220 @@ data "aws_pricing_product" "sns_requests" {
   filters {
     field = "group"
     value = "SNS-Requests-Tier1"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# ----
+# Change data capture pipelines (dms and debezium modes)
+# ----
+
+# DMS replication instance hours, Single-AZ or Multi-AZ
+data "aws_pricing_product" "dms_instance_hours" {
+  count = local.pricing_enabled && var.dms_instance_hours > 0 ? 1 : 0
+
+  service_code = "AWSDatabaseMigrationSvc"
+
+  filters {
+    field = "productFamily"
+    value = "Replication Server"
+  }
+
+  filters {
+    field = "instanceType"
+    value = trimprefix(var.dms_instance_class, "dms.")
+  }
+
+  filters {
+    field = "availabilityZone"
+    value = var.dms_multi_az ? "Multiple" : "Single"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# DMS replication instance storage (GB-month, gp2)
+data "aws_pricing_product" "dms_storage" {
+  count = local.pricing_enabled && var.dms_storage_gb > 0 ? 1 : 0
+
+  service_code = "AWSDatabaseMigrationSvc"
+
+  filters {
+    field = "productFamily"
+    value = "Replication Storage"
+  }
+
+  filters {
+    field = "availabilityZone"
+    value = var.dms_multi_az ? "Multiple" : "Single"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Kinesis Data Streams on-demand stream hours
+data "aws_pricing_product" "kinesis_stream_hours" {
+  count = local.pricing_enabled && var.kinesis_stream_hours > 0 ? 1 : 0
+
+  service_code = "AmazonKinesis"
+
+  filters {
+    field = "operation"
+    value = "OnDemandStreamHr"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Kinesis Data Streams on-demand data ingested (GB)
+data "aws_pricing_product" "kinesis_ingest" {
+  count = local.pricing_enabled && var.kinesis_ingest_gb > 0 ? 1 : 0
+
+  service_code = "AmazonKinesis"
+
+  filters {
+    field = "operation"
+    value = "OnDemandDataIngested"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Kinesis Data Streams on-demand retention beyond 24 hours, up to 7 days (GB-month)
+data "aws_pricing_product" "kinesis_extended_retention" {
+  count = local.pricing_enabled && var.kinesis_extended_retention_gb_months > 0 ? 1 : 0
+
+  service_code = "AmazonKinesis"
+
+  filters {
+    field = "operation"
+    value = "OnDemandExtendedRetentionByteHrs"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Kinesis channel (On-demand Standard) data processed into an S3 Tables destination (GB)
+data "aws_pricing_product" "kinesis_channel_processed" {
+  count = local.pricing_enabled && var.kinesis_channel_processed_gb > 0 ? 1 : 0
+
+  service_code = "AmazonKinesis"
+
+  filters {
+    field = "on-demandCapacityMode"
+    value = "On-demand Standard"
+  }
+
+  filters {
+    field = "data-channel-destination"
+    value = "S3TablesDestination"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Data Firehose from a Kinesis stream to Apache Iceberg Tables (GB ingested, first tier)
+data "aws_pricing_product" "firehose_iceberg_ingest" {
+  count = local.pricing_enabled && var.firehose_iceberg_ingest_gb > 0 ? 1 : 0
+
+  service_code = "AmazonKinesisFirehose"
+
+  filters {
+    field = "group"
+    value = "Batch Processing"
+  }
+
+  filters {
+    field = "operation"
+    value = "GetKinesisRecords"
+  }
+
+  filters {
+    field = "description"
+    value = "Per GB of data ingested or delivered to Apache Iceberg Tables from Kinesis Streams"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Fargate ARM64 vCPU hours
+data "aws_pricing_product" "fargate_vcpu_hours" {
+  count = local.pricing_enabled && var.fargate_vcpu_hours > 0 ? 1 : 0
+
+  service_code = "AmazonECS"
+
+  filters {
+    field = "cpuArchitecture"
+    value = "ARM"
+  }
+
+  filters {
+    field = "cputype"
+    value = "perCPU"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Fargate ARM64 memory GB hours
+data "aws_pricing_product" "fargate_memory_gb_hours" {
+  count = local.pricing_enabled && var.fargate_memory_gb_hours > 0 ? 1 : 0
+
+  service_code = "AmazonECS"
+
+  filters {
+    field = "cpuArchitecture"
+    value = "ARM"
+  }
+
+  filters {
+    field = "memorytype"
+    value = "perGB"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# S3 Tables storage (GB-month)
+data "aws_pricing_product" "s3tables_storage" {
+  count = local.pricing_enabled && var.s3tables_storage_gb > 0 ? 1 : 0
+
+  service_code = "AmazonS3"
+
+  filters {
+    field = "volumeType"
+    value = "Tables"
   }
 
   filters {

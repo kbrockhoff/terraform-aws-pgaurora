@@ -87,12 +87,6 @@ jobs:
     - name: Run TFLint
       run: tflint --recursive -f compact
 
-    # Mock-provider tests in tests/ need no AWS credentials; matches `make test-unit`
-    - name: Terraform Test (mock providers)
-      run: |
-        terraform init -backend=false
-        terraform test
-
     # Root module validation skipped - requires provider configuration
     # Root module is designed to be used as a module with providers passed in
 
@@ -170,7 +164,12 @@ jobs:
       with:
         terraform_version: ${{ matrix.terraform_version }}
 
-    # Uncomment the following lines to run Terratest
+    # tests/ plan against real providers with the role assumed above; matches `make test-unit`
+    - name: Terraform Test
+      run: |
+        terraform init -backend=false
+        terraform test
+
     - name: Run Terratest
       env:
         TF_VAR_name_prefix: "ci-test"

@@ -1,6 +1,9 @@
 # Main AWS provider - uses the current region
 provider "aws" {}
 
+# Cloud Control provider for the CDC delivery channel; uses the same region
+provider "awscc" {}
+
 # Pricing provider - always uses us-east-1 where the AWS Pricing API is available
 provider "aws" {
   alias  = "pricing"
@@ -22,23 +25,29 @@ module "main" {
   tags             = { Example = "password-rotator" }
 }
 
-data "aws_vpc" "this" {
-  id = module.main.vpc_id
+data "aws_subnets" "nonroutable" {
+  filter {
+    name   = "vpc-id"
+    values = [module.main.vpc_id]
+  }
+
+  filter {
+    name   = "tag:NetworkTags"
+    values = ["nonroutable"]
+  }
 }
 
 module "password_rotator" {
   source = "../../modules/password-rotator"
 
-  name_prefix    = var.name_prefix # the root module creates no rotator here, so the names do not clash
-  subnet_ids     = module.main.subnet_ids
-  vpc_id         = module.main.vpc_id
-  vpc_cidr_block = data.aws_vpc.this.cidr_block
-  # The Secrets Manager endpoint may sit in a secondary CIDR
-  secretsmanager_egress_cidr_blocks = [for a in data.aws_vpc.this.cidr_block_associations : a.cidr_block]
-  cluster_security_group_id         = module.main.security_group_id
-  master_secret_arn                 = module.main.master_secret_arn
-  kms_key_arn                       = module.main.kms_key_arn
-  tags                              = { Example = "password-rotator" }
+  name_prefix = var.name_prefix # the root module creates no rotator here, so the names do not clash
+  # Clients run in the nonroutable subnets, which reach Secrets Manager through the VPC's endpoint or NAT
+  subnet_ids                = data.aws_subnets.nonroutable.ids
+  vpc_id                    = module.main.vpc_id
+  cluster_security_group_id = module.main.security_group_id
+  master_secret_arn         = module.main.master_secret_arn
+  kms_key_arn               = module.main.kms_key_arn
+  tags                      = { Example = "password-rotator" }
 }
 
 resource "aws_vpc_security_group_ingress_rule" "rotator" {

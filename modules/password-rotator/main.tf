@@ -38,6 +38,7 @@ resource "aws_vpc_security_group_egress_rule" "database" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "secretsmanager" {
+  #checkov:skip=CKV_AWS_382:Defaults to 0.0.0.0/0 on 443 only, for the VPC's Secrets Manager endpoint or the public one through NAT
   count = var.enabled ? length(local.secretsmanager_egress_cidr_blocks) : 0
 
   security_group_id = aws_security_group.rotator[0].id
@@ -80,6 +81,9 @@ resource "aws_serverlessapplicationrepository_cloudformation_stack" "rotator" {
     kmsKeyArn             = var.kms_key_arn
     masterSecretArn       = var.master_secret_arn
     masterSecretKmsKeyArn = var.kms_key_arn
+    # Letters and digits only: DMS rejects secrets whose password holds some punctuation (; . : + { }
+    # are documented, and the rotation application's full set fails too)
+    excludePunctuation = local.exclude_punctuation
   }
 
   # CloudFormation copies stack tags to the role it generates. The deployer policy scopes the

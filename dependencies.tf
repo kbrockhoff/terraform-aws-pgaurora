@@ -36,10 +36,31 @@ locals {
   availability_zones = sort(distinct([for s in data.aws_subnet.database : s.availability_zone]))
 }
 
-data "aws_vpc" "database" {
-  count = var.enabled ? 1 : 0
+# Database clients the module runs (rotation function, DMS, Debezium) sit in subnets tagged
+# nonroutable: the database subnets have no route out, and the module creates no VPC endpoints, so
+# clients reach AWS APIs through the VPC's own endpoints or the public endpoints via NAT. The lookup
+# depends only on the VPC: referencing cdc_config or users_config here would defer it to apply whenever
+# a caller passes a value from a new resource (such as the table bucket ARN), and the CDC subnets with it.
+data "aws_subnets" "client" {
+  count = var.enabled && length(var.network_config.client_subnet_ids) == 0 ? 1 : 0
 
-  id = local.vpc_id
+  filter {
+    name   = "vpc-id"
+    values = [local.vpc_id]
+  }
+
+  filter {
+    name   = "tag:${var.networktags_name}"
+    values = ["nonroutable"]
+  }
+}
+
+locals {
+  # Every client is a password user's consumer: the rotation function, and the CDC pipelines through
+  # the replication user
+  client_subnet_ids = var.enabled && local.has_password_users ? (
+    length(var.network_config.client_subnet_ids) > 0 ? var.network_config.client_subnet_ids : data.aws_subnets.client[0].ids
+  ) : []
 }
 
 # ----

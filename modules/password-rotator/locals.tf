@@ -8,5 +8,8 @@ locals {
   }
   application_id = lookup(local.application_ids, data.aws_partition.current.partition, null)
 
-  secretsmanager_egress_cidr_blocks = coalesce(var.secretsmanager_egress_cidr_blocks, [var.vpc_cidr_block])
+  secretsmanager_egress_cidr_blocks = coalesce(var.secretsmanager_egress_cidr_blocks, ["0.0.0.0/0"])
+
+  # Generated passwords are letters and digits only (see the stack parameters in main.tf)
+  exclude_punctuation = "true"
 }

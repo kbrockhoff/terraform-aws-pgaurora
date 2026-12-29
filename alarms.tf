@@ -160,6 +160,48 @@ resource "aws_cloudwatch_metric_alarm" "replica_lag" {
 }
 
 # ----
+# Change data capture (FR-010): a lagging slot holds WAL until max_slot_wal_keep_size invalidates it.
+# Warns at half the cap, so there is time to restart the consumer before changes are lost.
+# ----
+
+locals {
+  cdc_alarm_definitions = local.cdc_alarms_enabled ? {
+    slot-lag = {
+      metric      = "OldestReplicationSlotLag"
+      threshold   = local.cdc_wal_keep_size_gb * 1073741824 * 0.5
+      description = "The oldest replication slot on ${local.cluster_identifier} is more than half of the ${local.cdc_wal_keep_size_gb} GiB WAL cap behind; the slot is invalidated at the cap"
+    }
+    transaction-logs = {
+      metric      = "TransactionLogsDiskUsage"
+      threshold   = local.cdc_wal_keep_size_gb * 1073741824 * 0.75
+      description = "WAL retained for replication on ${local.cluster_identifier} is above 75% of the ${local.cdc_wal_keep_size_gb} GiB cap"
+    }
+  } : {}
+}
+
+resource "aws_cloudwatch_metric_alarm" "cdc" {
+  for_each = local.cdc_alarm_definitions
+
+  alarm_name          = "${local.cluster_identifier}-cdc-${each.key}"
+  alarm_description   = each.value.description
+  namespace           = "AWS/RDS"
+  metric_name         = each.value.metric
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 3
+  datapoints_to_alarm = 2
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = each.value.threshold
+  treat_missing_data  = "notBreaching"
+  # Logical replication runs on the writer, whichever instance holds that role after a failover
+  dimensions    = { DBClusterIdentifier = aws_rds_cluster.main[0].id, Role = "WRITER" }
+  alarm_actions = local.alarm_actions
+  ok_actions    = local.alarm_actions
+
+  tags = local.common_tags
+}
+
+# ----
 # Availability notifications: failover, failure, maintenance, recovery (FR-022)
 # ----
 
@@ -187,7 +229,8 @@ resource "aws_db_event_subscription" "instances" {
   tags = local.common_tags
 }
 
-# The module topic accepts publishes from CloudWatch alarms and RDS events in this account only
+# The module topic accepts publishes from CloudWatch alarms, RDS events and CDC pipeline events
+# (DMS event subscriptions, the Debezium task-failure rule) in this account only
 data "aws_iam_policy_document" "alarms_topic" {
   count = local.create_sns_topic ? 1 : 0
 
@@ -198,10 +241,13 @@ data "aws_iam_policy_document" "alarms_topic" {
     resources = [aws_sns_topic.alarms[0].arn]
     principals {
       type = "Service"
-      identifiers = [
-        "cloudwatch.${local.dns_suffix}",
-        "events.rds.${local.dns_suffix}",
-      ]
+      identifiers = concat(
+        [
+          "cloudwatch.${local.dns_suffix}",
+          "events.rds.${local.dns_suffix}",
+        ],
+        local.cdc_event_publishers,
+      )
     }
     condition {
       test     = "StringEquals"

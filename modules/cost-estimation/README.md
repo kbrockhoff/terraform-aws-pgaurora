@@ -24,6 +24,17 @@ exactly one product in every region.
 | `cloudwatch_log_ingestion` | Standard log class ingestion GB | `cloudwatch_log_ingestion_gb` |
 | `cloudwatch_alarms` | Standard resolution alarm metric-month | `cloudwatch_alarm_count` |
 | `sns_requests` | SNS publish request | `sns_requests` |
+| `aurora_cdc_writer_floor` | Serverless v2 ACU-hour, for the writer and tier-1 readers of a CDC cluster held at 0.5 ACU instead of pausing | `aurora_serverless_floor_acu_hours` |
+| `dms_instance_hours` | DMS replication instance-hour for `dms_instance_class`, Single-AZ or Multi-AZ (`dms_multi_az`) | `dms_instance_hours` |
+| `dms_storage` | DMS replication storage GB-month (gp2) | `dms_storage_gb` |
+| `kinesis_stream_hours` | Kinesis on-demand stream-hour | `kinesis_stream_hours` |
+| `kinesis_ingest` | Kinesis on-demand GB ingested | `kinesis_ingest_gb` |
+| `kinesis_extended_retention` | Kinesis on-demand GB-month retained beyond 24 hours | `kinesis_extended_retention_gb_months` |
+| `kinesis_channel_processed` | Kinesis channel (On-demand Standard) GB processed to S3 Tables | `kinesis_channel_processed_gb` |
+| `firehose_iceberg_ingest` | Data Firehose GB from a Kinesis stream to Iceberg tables (first tier) | `firehose_iceberg_ingest_gb` |
+| `fargate_vcpu_hours` | Fargate ARM64 vCPU-hour | `fargate_vcpu_hours` |
+| `fargate_memory_gb_hours` | Fargate ARM64 GB-hour | `fargate_memory_gb_hours` |
+| `s3tables_storage` | S3 Tables storage GB-month | `s3tables_storage_gb` |
 
 A lookup runs only when its quantity is above zero, so a component the parent does not use
 never fails the plan in a region that lacks the product (RDS Proxy is not offered everywhere).
@@ -42,6 +53,15 @@ never fails the plan in a region that lacks the product (RDS Proxy is not offere
   read from the Aurora Standard storage product, which is unique without it, instead of being
   kept in a region map.
 - If a price can't be parsed, a us-east-1 default is used instead.
+- CDC pipelines: the stream, the DMS instance or Fargate task and the endpoints run 730 hours. Change
+  volume (`cost_estimation_config.cdc_change_gb_per_day`, default 1 GB) is ingested once, processed once
+  by the channel, retained beyond 24 hours up to the stream retention, and stored as one month of raw
+  table growth (compression, compaction and S3 Tables request and maintenance charges are not priced).
+  Kinesis on-demand rounds each record up to 1 KB, which this ignores. The S3 gateway endpoint is free.
+  Container Insights metrics and pipeline log ingestion are not priced separately.
+- Kinesis channels are not offered in every region (none in mx-central-1 when this was written); DMS
+  `c6i` and `r6i` classes are not sold in some regions either. A lookup for such a region fails the plan,
+  as would the resource.
 
 The parent's usage assumptions (storage, I/O, serverless capacity, log volume, proxy) and their
 defaults are documented with `cost_estimation_config` in the parent README.
@@ -52,7 +72,7 @@ defaults are documented with `cost_estimation_config` in the parent README.
 | Name | Version |
 | ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.11 |
-| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.50, < 7.0 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.50 |
 
 ## Providers
 
@@ -80,14 +100,27 @@ No resources.
 | <a name="input_aurora_io_optimized"></a> [aurora\_io\_optimized](#input\_aurora\_io\_optimized) | Price the cluster with the Aurora I/O-Optimized storage configuration instead of Aurora Standard | `bool` | `false` | no |
 | <a name="input_aurora_io_requests"></a> [aurora\_io\_requests](#input\_aurora\_io\_requests) | Storage I/O requests per month. Ignored when aurora\_io\_optimized is true. | `number` | `0` | no |
 | <a name="input_aurora_serverless_acu_hours"></a> [aurora\_serverless\_acu\_hours](#input\_aurora\_serverless\_acu\_hours) | Serverless v2 ACU-hours per month across all instances | `number` | `0` | no |
+| <a name="input_aurora_serverless_floor_acu_hours"></a> [aurora\_serverless\_floor\_acu\_hours](#input\_aurora\_serverless\_floor\_acu\_hours) | Serverless v2 ACU-hours a CDC-enabled writer runs at its 0.5 ACU floor instead of pausing | `number` | `0` | no |
 | <a name="input_aurora_storage_gb"></a> [aurora\_storage\_gb](#input\_aurora\_storage\_gb) | Average cluster storage in GB | `number` | `0` | no |
 | <a name="input_cloudwatch_alarm_count"></a> [cloudwatch\_alarm\_count](#input\_cloudwatch\_alarm\_count) | Number of standard resolution CloudWatch alarm metrics; an anomaly detection alarm counts as 3 | `number` | `0` | no |
 | <a name="input_cloudwatch_log_ingestion_gb"></a> [cloudwatch\_log\_ingestion\_gb](#input\_cloudwatch\_log\_ingestion\_gb) | CloudWatch Logs ingestion per month in GB | `number` | `0` | no |
+| <a name="input_dms_instance_class"></a> [dms\_instance\_class](#input\_dms\_instance\_class) | DMS replication instance class, e.g. dms.t3.small | `string` | `"dms.t3.small"` | no |
+| <a name="input_dms_instance_hours"></a> [dms\_instance\_hours](#input\_dms\_instance\_hours) | DMS replication instance hours per month | `number` | `0` | no |
+| <a name="input_dms_multi_az"></a> [dms\_multi\_az](#input\_dms\_multi\_az) | Price the DMS replication instance and its storage as Multi-AZ | `bool` | `false` | no |
+| <a name="input_dms_storage_gb"></a> [dms\_storage\_gb](#input\_dms\_storage\_gb) | DMS replication instance allocated storage in GB | `number` | `0` | no |
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources | `bool` | `true` | no |
+| <a name="input_fargate_memory_gb_hours"></a> [fargate\_memory\_gb\_hours](#input\_fargate\_memory\_gb\_hours) | Fargate ARM64 memory GB-hours per month | `number` | `0` | no |
+| <a name="input_fargate_vcpu_hours"></a> [fargate\_vcpu\_hours](#input\_fargate\_vcpu\_hours) | Fargate ARM64 vCPU-hours per month | `number` | `0` | no |
+| <a name="input_firehose_iceberg_ingest_gb"></a> [firehose\_iceberg\_ingest\_gb](#input\_firehose\_iceberg\_ingest\_gb) | GB per month Data Firehose reads from a Kinesis stream and delivers to Apache Iceberg tables | `number` | `0` | no |
+| <a name="input_kinesis_channel_processed_gb"></a> [kinesis\_channel\_processed\_gb](#input\_kinesis\_channel\_processed\_gb) | GB processed per month by a Kinesis channel delivering to S3 Tables | `number` | `0` | no |
+| <a name="input_kinesis_extended_retention_gb_months"></a> [kinesis\_extended\_retention\_gb\_months](#input\_kinesis\_extended\_retention\_gb\_months) | GB-months of on-demand stream data held beyond the included 24 hours (up to 7 days) | `number` | `0` | no |
+| <a name="input_kinesis_ingest_gb"></a> [kinesis\_ingest\_gb](#input\_kinesis\_ingest\_gb) | GB written to on-demand Kinesis streams per month | `number` | `0` | no |
+| <a name="input_kinesis_stream_hours"></a> [kinesis\_stream\_hours](#input\_kinesis\_stream\_hours) | On-demand Kinesis stream hours per month | `number` | `0` | no |
 | <a name="input_kms_key_count"></a> [kms\_key\_count](#input\_kms\_key\_count) | Number of KMS keys | `number` | `0` | no |
 | <a name="input_lambda_duration_gb_seconds"></a> [lambda\_duration\_gb\_seconds](#input\_lambda\_duration\_gb\_seconds) | Lambda duration per month in GB-seconds (memory in GB times seconds) | `number` | `0` | no |
 | <a name="input_lambda_requests"></a> [lambda\_requests](#input\_lambda\_requests) | Lambda invocations per month | `number` | `0` | no |
 | <a name="input_rds_proxy_monthly_hours"></a> [rds\_proxy\_monthly\_hours](#input\_rds\_proxy\_monthly\_hours) | Hours per month an RDS Proxy fronts the cluster, e.g. 730, or 0 for no proxy | `number` | `0` | no |
+| <a name="input_s3tables_storage_gb"></a> [s3tables\_storage\_gb](#input\_s3tables\_storage\_gb) | GB stored in S3 Tables | `number` | `0` | no |
 | <a name="input_secretsmanager_secret_count"></a> [secretsmanager\_secret\_count](#input\_secretsmanager\_secret\_count) | Number of Secrets Manager secrets | `number` | `0` | no |
 | <a name="input_sns_requests"></a> [sns\_requests](#input\_sns\_requests) | SNS publish requests per month | `number` | `0` | no |
 

@@ -15,13 +15,22 @@ locals {
     local.has_pg_cron ? {
       "cron.database_name" = { value = local.setup_database, apply_method = "pending-reboot" }
     } : {},
+    # Change data capture (FR-005, FR-009). max_slot_wal_keep_size caps the WAL a stalled slot can hold.
+    local.cdc_enabled ? {
+      "max_replication_slots"  = { value = "10", apply_method = "pending-reboot" }
+      "max_wal_senders"        = { value = "10", apply_method = "pending-reboot" }
+      "max_slot_wal_keep_size" = { value = tostring(local.cdc_wal_keep_size_mb), apply_method = "immediate" }
+      "wal_sender_timeout"     = { value = "0", apply_method = "immediate" }
+    } : {},
   )
 
-  # Consumer parameters layered on top; rds.force_ssl is applied last so it can never be overridden
+  # Consumer parameters layered on top; rds.force_ssl (and rds.logical_replication with CDC on) are
+  # applied last so they can never be overridden
   cluster_parameters = merge(
     local.module_cluster_parameters,
     { for p in var.cluster_config.cluster_parameters : p.name => { value = p.value, apply_method = p.apply_method } },
     { "rds.force_ssl" = { value = "1", apply_method = "pending-reboot" } },
+    local.cdc_enabled ? { "rds.logical_replication" = { value = "1", apply_method = "pending-reboot" } } : {},
   )
 
   instance_parameters = {
@@ -51,6 +60,13 @@ resource "aws_rds_cluster_parameter_group" "main" {
 
   lifecycle {
     create_before_destroy = true
+
+    precondition {
+      condition = local.cdc_pipeline == null || (
+        try(local.cdc_table_bucket_parts[3], "") == local.region && try(local.cdc_table_bucket_parts[4], "") == local.account_id
+      )
+      error_message = "cdc_config.table_bucket_arn must be a table bucket in the same account and region as the cluster."
+    }
   }
 }
 

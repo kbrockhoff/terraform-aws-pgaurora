@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Debezium raw change record",
+  "description": "Debezium PostgreSQL change event envelope as JSON with schemas disabled, ts_ms converted to ISO 8601. Provisional until spike S1 (specs/002-cdc-streaming/plan.md).",
+  "type": "object",
+  "properties": {
+    "before": {
+      "description": "Row before an update or delete: every column with REPLICA IDENTITY FULL, the key otherwise",
+      "type": ["object", "null"],
+      "additionalProperties": {}
+    },
+    "after": {
+      "description": "Row after a read, insert or update",
+      "type": ["object", "null"],
+      "additionalProperties": {}
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "version": { "type": "string" },
+        "connector": { "type": "string" },
+        "name": { "type": "string" },
+        "ts_ms": { "type": "integer" },
+        "snapshot": { "type": "string" },
+        "db": { "type": "string" },
+        "sequence": { "type": "string" },
+        "schema": { "type": "string" },
+        "table": { "type": "string" },
+        "txId": { "type": "integer" },
+        "lsn": { "type": "integer" },
+        "xmin": { "type": ["integer", "null"] }
+      },
+      "required": ["schema", "table"]
+    },
+    "op": {
+      "description": "r = snapshot read, c = insert, u = update, d = delete, t = truncate, m = message",
+      "type": "string",
+      "enum": ["r", "c", "u", "d", "t", "m"]
+    },
+    "ts_ms": {
+      "description": "When Debezium processed the change (the TIME_HOUR partition source)",
+      "type": "string",
+      "format": "date-time"
+    },
+    "transaction": {
+      "type": ["object", "null"],
+      "properties": {
+        "id": { "type": "string" },
+        "total_order": { "type": "integer" },
+        "data_collection_order": { "type": "integer" }
+      }
+    }
+  },
+  "required": ["source", "op", "ts_ms"]
+}

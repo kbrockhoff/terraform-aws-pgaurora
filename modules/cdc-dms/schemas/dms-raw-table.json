@@ -1,0 +1,134 @@
+{
+  "iceberg": {
+    "schemaV2": {
+      "type": "struct",
+      "schemaId": 0,
+      "fields": [
+        {
+          "id": 1,
+          "name": "captured_at",
+          "type": "timestamptz",
+          "required": true,
+          "doc": "metadata.timestamp: when DMS captured the change; the partition source"
+        },
+        {
+          "id": 2,
+          "name": "metadata",
+          "type": {
+            "type": "struct",
+            "fields": [
+              {
+                "id": 3,
+                "name": "timestamp",
+                "type": "string",
+                "required": false
+              },
+              {
+                "id": 4,
+                "name": "record-type",
+                "type": "string",
+                "required": false
+              },
+              {
+                "id": 5,
+                "name": "operation",
+                "type": "string",
+                "required": false
+              },
+              {
+                "id": 6,
+                "name": "partition-key-type",
+                "type": "string",
+                "required": false
+              },
+              {
+                "id": 7,
+                "name": "partition-key-value",
+                "type": "string",
+                "required": false
+              },
+              {
+                "id": 8,
+                "name": "schema-name",
+                "type": "string",
+                "required": false
+              },
+              {
+                "id": 9,
+                "name": "table-name",
+                "type": "string",
+                "required": false
+              },
+              {
+                "id": 10,
+                "name": "transaction-id",
+                "type": "long",
+                "required": false
+              },
+              {
+                "id": 11,
+                "name": "transaction-record-id",
+                "type": "long",
+                "required": false
+              },
+              {
+                "id": 12,
+                "name": "prev-transaction-id",
+                "type": "long",
+                "required": false
+              },
+              {
+                "id": 13,
+                "name": "prev-transaction-record-id",
+                "type": "long",
+                "required": false
+              },
+              {
+                "id": 14,
+                "name": "commit-timestamp",
+                "type": "string",
+                "required": false
+              },
+              {
+                "id": 15,
+                "name": "stream-position",
+                "type": "string",
+                "required": false
+              }
+            ]
+          },
+          "required": true,
+          "doc": "DMS record metadata, as DMS writes it"
+        },
+        {
+          "id": 16,
+          "name": "data",
+          "type": "string",
+          "required": false,
+          "doc": "Row after the change (the row itself for loads and inserts), as JSON"
+        },
+        {
+          "id": 17,
+          "name": "before_image",
+          "type": "string",
+          "required": false,
+          "doc": "Row before an update or delete, as JSON"
+        }
+      ]
+    },
+    "partitionSpec": {
+      "specId": 0,
+      "fields": [
+        {
+          "sourceId": 1,
+          "transform": "hour",
+          "name": "captured_at_hour",
+          "fieldId": 1000
+        }
+      ]
+    },
+    "properties": {
+      "write.parquet.compression-codec": "zstd"
+    }
+  }
+}

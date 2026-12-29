@@ -187,3 +187,141 @@ variable "sns_requests" {
     error_message = "sns_requests must be zero or positive."
   }
 }
+
+variable "aurora_serverless_floor_acu_hours" {
+  description = "Serverless v2 ACU-hours a CDC-enabled writer runs at its 0.5 ACU floor instead of pausing"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.aurora_serverless_floor_acu_hours >= 0
+    error_message = "aurora_serverless_floor_acu_hours must be zero or positive."
+  }
+}
+
+variable "dms_instance_class" {
+  description = "DMS replication instance class, e.g. dms.t3.small"
+  type        = string
+  default     = "dms.t3.small"
+
+  validation {
+    condition     = can(regex("^dms\\.[a-z0-9]+\\.[a-z0-9]+$", var.dms_instance_class))
+    error_message = "dms_instance_class must look like dms.<family>.<size>."
+  }
+}
+
+variable "dms_multi_az" {
+  description = "Price the DMS replication instance and its storage as Multi-AZ"
+  type        = bool
+  default     = false
+}
+
+variable "dms_instance_hours" {
+  description = "DMS replication instance hours per month"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.dms_instance_hours >= 0
+    error_message = "dms_instance_hours must be zero or positive."
+  }
+}
+
+variable "dms_storage_gb" {
+  description = "DMS replication instance allocated storage in GB"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.dms_storage_gb >= 0
+    error_message = "dms_storage_gb must be zero or positive."
+  }
+}
+
+variable "kinesis_stream_hours" {
+  description = "On-demand Kinesis stream hours per month"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.kinesis_stream_hours >= 0
+    error_message = "kinesis_stream_hours must be zero or positive."
+  }
+}
+
+variable "kinesis_ingest_gb" {
+  description = "GB written to on-demand Kinesis streams per month"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.kinesis_ingest_gb >= 0
+    error_message = "kinesis_ingest_gb must be zero or positive."
+  }
+}
+
+variable "kinesis_extended_retention_gb_months" {
+  description = "GB-months of on-demand stream data held beyond the included 24 hours (up to 7 days)"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.kinesis_extended_retention_gb_months >= 0
+    error_message = "kinesis_extended_retention_gb_months must be zero or positive."
+  }
+}
+
+variable "kinesis_channel_processed_gb" {
+  description = "GB processed per month by a Kinesis channel delivering to S3 Tables"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.kinesis_channel_processed_gb >= 0
+    error_message = "kinesis_channel_processed_gb must be zero or positive."
+  }
+}
+
+variable "firehose_iceberg_ingest_gb" {
+  description = "GB per month Data Firehose reads from a Kinesis stream and delivers to Apache Iceberg tables"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.firehose_iceberg_ingest_gb >= 0
+    error_message = "firehose_iceberg_ingest_gb must be zero or positive."
+  }
+}
+
+variable "fargate_vcpu_hours" {
+  description = "Fargate ARM64 vCPU-hours per month"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.fargate_vcpu_hours >= 0
+    error_message = "fargate_vcpu_hours must be zero or positive."
+  }
+}
+
+variable "fargate_memory_gb_hours" {
+  description = "Fargate ARM64 memory GB-hours per month"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.fargate_memory_gb_hours >= 0
+    error_message = "fargate_memory_gb_hours must be zero or positive."
+  }
+}
+
+variable "s3tables_storage_gb" {
+  description = "GB stored in S3 Tables"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.s3tables_storage_gb >= 0
+    error_message = "s3tables_storage_gb must be zero or positive."
+  }
+}

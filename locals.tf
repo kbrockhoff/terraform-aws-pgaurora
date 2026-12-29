@@ -142,6 +142,20 @@ locals {
 
   env = local.environment_defaults[var.environment_type]
 
+  # CDC defaults per environment type (specs/002-cdc-streaming/plan.md, Environment Configuration).
+  # dms_class_family is completed with the size category in cdc.tf.
+  cdc_environment_defaults = {
+    None            = { wal_keep_size_gb = 50, stream_retention_hours = 24, dms_class_family = "c6i", dms_multi_az = false, debezium_cpu = 1024, debezium_memory = 2048, container_insights = false }
+    Ephemeral       = { wal_keep_size_gb = 10, stream_retention_hours = 24, dms_class_family = "t3", dms_multi_az = false, debezium_cpu = 512, debezium_memory = 1024, container_insights = false }
+    Development     = { wal_keep_size_gb = 10, stream_retention_hours = 24, dms_class_family = "t3", dms_multi_az = false, debezium_cpu = 512, debezium_memory = 1024, container_insights = false }
+    Testing         = { wal_keep_size_gb = 10, stream_retention_hours = 24, dms_class_family = "t3", dms_multi_az = false, debezium_cpu = 512, debezium_memory = 1024, container_insights = false }
+    UAT             = { wal_keep_size_gb = 50, stream_retention_hours = 168, dms_class_family = "c6i", dms_multi_az = false, debezium_cpu = 1024, debezium_memory = 2048, container_insights = false }
+    Production      = { wal_keep_size_gb = 200, stream_retention_hours = 168, dms_class_family = "r6i", dms_multi_az = true, debezium_cpu = 1024, debezium_memory = 2048, container_insights = true }
+    MissionCritical = { wal_keep_size_gb = 200, stream_retention_hours = 168, dms_class_family = "r6i", dms_multi_az = true, debezium_cpu = 2048, debezium_memory = 4096, container_insights = true }
+  }
+
+  cdc_env = local.cdc_environment_defaults[var.environment_type]
+
   # ----
   # Size categories (plan.md, Compute Resources)
   # ----
@@ -264,8 +278,10 @@ locals {
   # Users (FR-019, FR-020)
   # ----
 
-  password_users     = { for k, v in var.users_config.app_users : k => v if v.auth == "password" }
-  iam_app_users      = { for k, v in var.users_config.app_users : k => v if v.auth == "iam" }
+  # Consumer app users plus the internal CDC replication user (cdc.tf), which is a password user
+  app_users          = merge(var.users_config.app_users, local.cdc_app_users)
+  password_users     = { for k, v in local.app_users : k => v if v.auth == "password" }
+  iam_app_users      = { for k, v in local.app_users : k => v if v.auth == "iam" }
   has_password_users = length(local.password_users) > 0
 
   # Every IAM-login user (app and human) with effective access and schemas
@@ -276,7 +292,7 @@ locals {
 
   # Setup is requested when anything must run inside the database (FR-017)
   setup_requested = var.enabled && (
-    length(var.users_config.app_users) > 0 ||
+    length(local.app_users) > 0 ||
     length(var.users_config.human_users) > 0 ||
     length(local.all_extensions) > 0 ||
     length(var.setup_config.additional_sql_statements) > 0
