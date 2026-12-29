@@ -130,6 +130,8 @@ migrate() {
   # shellcheck disable=SC2086 # NET is empty or two words
   $ENGINE run --rm --name "$PREFIX-$name" $NET -v "$s3:/s3" "$@" "$IMAGE" > "$work/$name.out" 2>&1 || rc=$?
   echo "$rc" > "$work/$name.rc"
+  # The runner writes with umask 077 as uid 10001; let the host read the results (Linux)
+  s3_sh 'chmod -R a+rX /s3' || true
   cp "$s3/runs/$name/result.json" "$work/$name.json" 2>/dev/null || echo '{}' > "$work/$name.json"
   return 0
 }
