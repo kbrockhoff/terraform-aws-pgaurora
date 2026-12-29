@@ -75,7 +75,8 @@ resource "aws_ecs_task_definition" "this" {
     }
   }])
 
-  tags = local.tags
+  # Copied to each task by the pipeline (--propagate-tags TASK_DEFINITION); StopTask requires it
+  tags = merge(local.tags, { (local.instance_tag_key) = local.instance_tag_value })
 
   lifecycle {
     precondition {

@@ -1,0 +1,9 @@
+D	06.sql	2	DROP TABLE
+D	08.sql	1	DROP TABLE
+T	10b.sql	6	COMMIT
+T	11.sql	3	COMMIT
+D	12.sql	1	DELETE without WHERE
+D	12.sql	2	DELETE without WHERE
+X	16.sql	2	-
+M	ok.sql	1	legacy unused
+D	ok.sql	2	ALTER TABLE ... DROP

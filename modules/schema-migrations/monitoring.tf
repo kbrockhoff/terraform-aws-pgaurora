@@ -4,7 +4,7 @@
 # ----
 
 locals {
-  failure_statuses = ["failed", "lock_timeout", "bundle_rejected", "destructive_blocked", "abandoned"]
+  failure_statuses = ["failed", "lock_timeout", "bundle_rejected", "destructive_blocked", "drift", "abandoned"]
   metric_namespace = "PgAurora/SchemaMigrations"
   # Term-pattern filters cannot set dimensions, so the metric name carries the instance
   metric_name = "RunFailures-${var.name_prefix}-${var.instance_name}"

@@ -1,5 +1,6 @@
 # ----
 # Schema migrations (modules/schema-migrations). Every instance is named <name_prefix>-<instance>-migrate;
+# a long default artifact bucket name is cut to <name_prefix>-mig-<hash>-<account>-<region>;
 # its security group (Name tag <name_prefix>-*), log group (/aws/rds/cluster/<cluster>/...) and alarm
 # (<name_prefix>-*) are already covered by the network and main policies.
 # ----
@@ -7,6 +8,8 @@
 locals {
   schema_migrations_enabled = var.enabled && var.schema_migrations_enabled
   sm_name                   = "${var.name_prefix}-*-migrate"
+  # Default artifact bucket names: full, and cut to fit 63 characters
+  sm_bucket_names = ["${local.sm_name}-*", "${var.name_prefix}-mig-*"]
 }
 
 data "aws_iam_policy_document" "schema_migrations" {
@@ -32,6 +35,19 @@ data "aws_iam_policy_document" "schema_migrations" {
       "ssm:DescribeParameters",
     ]
     resources = ["*"]
+  }
+
+  # Creating a repository creation template also needs the permissions it grants: repositories under
+  # the runner's cache prefix (default <name_prefix>-mig-<instance>, or <name_prefix>-<hash> when cut)
+  # and their lifecycle policy
+  statement {
+    sid    = "RepositoryTemplateDependencies"
+    effect = "Allow"
+    actions = [
+      "ecr:CreateRepository",
+      "ecr:PutLifecyclePolicy",
+    ]
+    resources = ["arn:${var.partition}:ecr:${var.region}:${var.account_id}:repository/${var.name_prefix}-*"]
   }
 
   statement {
@@ -89,7 +105,7 @@ data "aws_iam_policy_document" "schema_migrations" {
       "s3:PutEncryptionConfiguration",
       "s3:PutLifecycleConfiguration",
     ]
-    resources = ["arn:${var.partition}:s3:::${local.sm_name}-*"]
+    resources = [for n in local.sm_bucket_names : "arn:${var.partition}:s3:::${n}"]
   }
 
   # force_destroy (Baseline environment types) empties the bucket before deleting it
@@ -97,7 +113,7 @@ data "aws_iam_policy_document" "schema_migrations" {
     sid       = "ArtifactBucketEmpty"
     effect    = "Allow"
     actions   = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
-    resources = ["arn:${var.partition}:s3:::${local.sm_name}-*/*"]
+    resources = [for n in local.sm_bucket_names : "arn:${var.partition}:s3:::${n}/*"]
   }
 
   statement {

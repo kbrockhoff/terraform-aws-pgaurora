@@ -116,5 +116,8 @@ provenance and an SBOM, signs with cosign and writes the index digest into `../l
 2. Create the GitHub OIDC role the workflow assumes, trusted for this repository's release-please branch,
    with `ecr-public:GetAuthorizationToken`, `sts:GetServiceBearerToken` and the push actions on that
    repository only.
-3. Set the repository variable `ECR_PUBLIC_PUSH_ROLE_ARN` to that role; run the workflow once by `workflow_dispatch` and
-   check that `locals.tf` now has a real digest instead of `sha256:000…`.
+3. Set the repository variable `ECR_PUBLIC_PUSH_ROLE_ARN` to that role. Run the Runner image workflow
+   once by `workflow_dispatch`, selecting the branch `release-please--branches--main` (create it from
+   `main` if release-please has not opened it yet). Only that branch pins the digest, and the role trusts
+   only it. Check that `modules/schema-migrations/locals.tf` on that branch now has a real digest instead
+   of `sha256:000…`. A dispatch from `main` builds, scans and pushes but never pins.

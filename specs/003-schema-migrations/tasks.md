@@ -161,8 +161,9 @@ runner depends on. The spikes need Docker only; no AWS account is required, exce
   3. add a header comment with the commit SHA it was taken at.
 
   T051 (`TestRootUnchanged`) compares against these files.
-- [ ] T011 Setup checkpoint: confirm that T009 and T010 are done, run `terraform -chdir=modules/schema-migrations init -backend=false` and
-  `terraform -chdir=modules/schema-migrations validate`, and record the outcomes of S1–S4. Every
+- [ ] T011 Setup checkpoint: confirm that T009 and T010 are done, run `terraform -chdir=test/fixtures/schema-migrations-defaults init -backend=false` and
+  `terraform -chdir=test/fixtures/schema-migrations-defaults validate` (the submodule needs the `aws.pricing`
+  alias, which only a caller such as this fixture supplies), and record the outcomes of S1–S4. Every
   following phase depends on S1–S3 passing.
 
 **Checkpoint**: the contract validates, the image builds within budget, and Flyway and psql behave as Res

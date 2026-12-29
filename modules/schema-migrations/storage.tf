@@ -158,6 +158,28 @@ data "aws_iam_policy_document" "bucket" {
     }
   }
 
+  # An explicit aws:kms header without a key ID would use the AWS managed aws/s3 key
+  statement {
+    sid       = "DenyKmsWithoutModuleKey"
+    effect    = "Deny"
+    actions   = ["s3:PutObject"]
+    resources = ["${aws_s3_bucket.artifacts[0].arn}/*"]
+    principals {
+      type        = "*"
+      identifiers = ["*"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "s3:x-amz-server-side-encryption"
+      values   = ["aws:kms"]
+    }
+    condition {
+      test     = "Null"
+      variable = "s3:x-amz-server-side-encryption-aws-kms-key-id"
+      values   = ["true"]
+    }
+  }
+
   statement {
     sid       = "DenyOtherKmsKeys"
     effect    = "Deny"

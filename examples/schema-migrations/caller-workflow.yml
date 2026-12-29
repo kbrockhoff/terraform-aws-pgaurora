@@ -3,7 +3,9 @@
 #   MIGRATIONS_ROLE_ARN          submodule output pipeline_role_arn
 #   MIGRATIONS_CONFIG_PARAMETER  submodule output config_parameter_name
 #   AWS_REGION                   region of the database
-# They are not secrets. Add required reviewers to the uat and production environments.
+# They are not secrets. The shared workflow reads them inside its job, after the environment is
+# selected, so they can differ per environment. Add required reviewers to the uat and production
+# environments; manual runs below go through the same environments and reviewers.
 #
 # Never trigger migrations from pull_request_target: it runs pull request code with the base
 # repository's permissions and environments.
@@ -18,6 +20,20 @@ on:
     branches: [main]
     paths:
       - db/migrations/**
+  # Manual runs: repair after a failure, drift checks, a plan, or a lock test (docs: runbooks)
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: GitHub environment (its reviewers approve the run)
+        type: choice
+        options: [development, uat, production]
+        required: true
+      mode:
+        description: Runner mode
+        type: choice
+        options: [plan, validate, plan-apply, repair, drift]
+        default: plan
+        required: true
 
 permissions: {}
 
@@ -33,9 +49,6 @@ jobs:
       pull-requests: write
     with:
       environment: development
-      aws-region: ${{ vars.AWS_REGION }}
-      role-arn: ${{ vars.MIGRATIONS_ROLE_ARN }}
-      config-parameter: ${{ vars.MIGRATIONS_CONFIG_PARAMETER }}
       mode: plan-validate
 
   # main: one bundle, promoted through the environments in order
@@ -71,9 +84,6 @@ jobs:
       pull-requests: write
     with:
       environment: development
-      aws-region: ${{ vars.AWS_REGION }}
-      role-arn: ${{ vars.MIGRATIONS_ROLE_ARN }}
-      config-parameter: ${{ vars.MIGRATIONS_CONFIG_PARAMETER }}
       mode: plan-apply
       bundle-artifact: migrations-bundle
 
@@ -86,9 +96,6 @@ jobs:
       pull-requests: write
     with:
       environment: uat
-      aws-region: ${{ vars.AWS_REGION }}
-      role-arn: ${{ vars.MIGRATIONS_ROLE_ARN }}
-      config-parameter: ${{ vars.MIGRATIONS_CONFIG_PARAMETER }}
       mode: plan-apply
       bundle-artifact: migrations-bundle
 
@@ -101,8 +108,16 @@ jobs:
       pull-requests: write
     with:
       environment: production
-      aws-region: ${{ vars.AWS_REGION }}
-      role-arn: ${{ vars.MIGRATIONS_ROLE_ARN }}
-      config-parameter: ${{ vars.MIGRATIONS_CONFIG_PARAMETER }}
       mode: plan-apply
       bundle-artifact: migrations-bundle
+
+  manual:
+    if: github.event_name == 'workflow_dispatch'
+    uses: kbrockhoff/terraform-aws-pgaurora/.github/workflows/schema-migrations.yml@v0.0.0 # zizmor: ignore[unpinned-uses] the role trusts job_workflow_ref refs/tags/v*, not a SHA
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+    with:
+      environment: ${{ inputs.environment }}
+      mode: ${{ inputs.mode }}

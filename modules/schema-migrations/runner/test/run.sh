@@ -19,7 +19,8 @@ PG=$PREFIX-pg
 work=$(mktemp -d "${TMPDIR:-/tmp}/pgaurora-runner-test.XXXXXX")
 s3="$work/s3"
 mkdir -p "$s3"
-chmod 0777 "$work" "$s3"
+# Only the S3 stub is shared with the runner (uid 10001); the work directory stays private (mktemp 0700)
+chmod 0777 "$s3"
 passed=0
 failed=0
 failures=""
@@ -81,6 +82,7 @@ reset_db() {
   psql_admin <<'SQL' >/dev/null
 DROP SCHEMA IF EXISTS app CASCADE;
 DROP SCHEMA IF EXISTS schema_migrations CASCADE;
+DROP SCHEMA IF EXISTS schema_migrations2 CASCADE;
 DROP ROLE IF EXISTS schema_migrator;
 CREATE ROLE schema_migrator LOGIN PASSWORD 'migrator';
 CREATE SCHEMA app AUTHORIZATION schema_migrator;
@@ -286,12 +288,16 @@ case_lock() {
   bundle basic "$here/fixtures/basic" >/dev/null
   migrate lock0 plan basic
   # Hold the run lock from another session for 20 seconds
-  $ENGINE exec "$PG" psql -U postgres -d app -c "select pg_advisory_lock(hashtext('pgaurora-migrate:schema_migrations')), pg_sleep(20)" >/dev/null 2>&1 &
+  $ENGINE exec "$PG" psql -U postgres -d app -c "select pg_advisory_lock(hashtext('pgaurora-migrate:app')), pg_sleep(20)" >/dev/null 2>&1 &
   holder=$!
   sleep 2
   migrate lock1 plan basic -e QUEUE_TIMEOUT=6s
   check "a run that cannot get the lock exits 3" eq "$(rc_of lock1)" 3
   check "lock_timeout status" eq "$(jqr lock1 .status)" lock_timeout
+  # The lock is per database: a run with another history schema waits for it too
+  sql 'CREATE SCHEMA IF NOT EXISTS schema_migrations2 AUTHORIZATION schema_migrator' >/dev/null
+  migrate lock3 plan basic -e QUEUE_TIMEOUT=6s -e HISTORY_SCHEMA=schema_migrations2
+  check "a run with another history schema also waits for the database lock" eq "$(rc_of lock3)" 3
   migrate lock2 plan basic -e QUEUE_TIMEOUT=1min
   check "a run that waits gets the lock once it is free" eq "$(rc_of lock2)" 0
   wait "$holder" 2>/dev/null || true
@@ -319,8 +325,8 @@ case_signals() {
   check "SIGTERM gives reason terminated" has term1 "MIGRATION_RESULT status=failed run=term1 mode=apply reason=terminated"
   psql_admin -c "select pg_terminate_backend(pid) from pg_stat_activity where query like '%pg_sleep(60)%' and pid <> pg_backend_pid()" >/dev/null
 
-  # A run that never reported is swept as abandoned by the next run
-  sql "insert into schema_migrations.migration_runs (run_id, mode, status, started_at) values ('lost1', 'apply', 'running', now() - interval '3 hours')" >/dev/null
+  # A run that never reported is swept as abandoned by the very next run, however recent
+  sql "insert into schema_migrations.migration_runs (run_id, mode, status, started_at) values ('lost1', 'apply', 'running', now())" >/dev/null
   bundle basic "$here/fixtures/basic" >/dev/null
   migrate sweep1 plan basic
   check "the sweep reports the lost run" has sweep1 "MIGRATION_RESULT status=abandoned run=lost1"
@@ -347,7 +353,16 @@ case_bulk() {
   check "plan + validate within 10 minutes" test "$total" -le 600
 }
 
-cases=${*:-"config plan_validate_apply refusals lock signals bulk"}
+# Scanner: lexer edge cases (strings, E'' strings, comments, quoted identifiers, dollar tags, BEGIN ATOMIC,
+# DELETE forms, inline meta-commands) against expected findings, with the image's busybox awk
+case_scanner() {
+  # shellcheck disable=SC2016 # expanded by the container's shell
+  got=$($ENGINE run --rm -v "$here/fixtures/scanner:/t:ro" --entrypoint /bin/sh "$IMAGE" -c \
+    'cd /t && for f in *.sql; do awk -v file="$f" -f /usr/local/lib/migrate/destructive.awk "$f"; done' 2>/dev/null)
+  check "scanner findings match fixtures/scanner/expected.tsv" eq "$got" "$(cat "$here/fixtures/scanner/expected.tsv")"
+}
+
+cases=${*:-"config scanner plan_validate_apply refusals lock signals bulk"}
 for c in $cases; do
   current=$c
   say "== $c"

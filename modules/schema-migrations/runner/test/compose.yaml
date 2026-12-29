@@ -1,5 +1,7 @@
 # Manual runner testing: docker compose -f compose.yaml up -d postgres, then
 #   docker compose -f compose.yaml run --rm runner   (with MODE, RUN_ID, BUNDLE_* set)
+# initdb/ creates the schema_migrator role (password "migrator") and the app and schema_migrations
+# schemas the first time postgres starts; "docker compose down -v" resets them.
 # run.sh does the same with plain docker run commands, for docker or Apple's container CLI.
 services:
   postgres:
@@ -7,6 +9,8 @@ services:
     environment:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: app
+    volumes:
+      - ./initdb:/docker-entrypoint-initdb.d:ro
   runner:
     build: ..
     depends_on: [postgres]

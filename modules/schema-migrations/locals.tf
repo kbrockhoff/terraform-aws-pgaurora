@@ -62,14 +62,25 @@ locals {
   bucket_suffix    = "-${local.account_id}-${local.region}"
   bucket_full_name = "${local.base_name}${local.bucket_suffix}"
   bucket_room      = 63 - length(local.bucket_suffix)
+  # The cut form is <name_prefix>-mig-<hash of the full name><suffix>: unique per instance, and
+  # modules/deployer scopes bucket grants to "<name_prefix>-*-migrate-*" and "<name_prefix>-mig-*".
+  # The hash has 6 to 16 characters (6 for a 24-character prefix in the longest region names).
+  bucket_hash_length = min(16, local.bucket_room - length(var.name_prefix) - 5)
   bucket_default_name = length(local.bucket_full_name) <= 63 ? local.bucket_full_name : join("", [
-    trimsuffix(substr(local.base_name, 0, local.bucket_room - 7), "-"),
-    "-", substr(md5(local.bucket_full_name), 0, 6), local.bucket_suffix,
+    "${var.name_prefix}-mig-", substr(md5(local.bucket_full_name), 0, local.bucket_hash_length), local.bucket_suffix,
   ])
   bucket_name = coalesce(var.artifact_bucket.name, local.bucket_default_name)
-  # ECR pull-through cache prefixes are at most 30 characters
-  repository_prefix = coalesce(var.runner.repository_prefix, trimsuffix(substr("${var.name_prefix}-mig-${var.instance_name}", 0, 30), "-"))
-  container_name    = "migrate"
+  # ECR pull-through cache prefixes are at most 30 characters; a longer default is cut and given a hash
+  repository_full_prefix = "${var.name_prefix}-mig-${var.instance_name}"
+  # of the whole name, so two instances never share a prefix. Both forms start with "<name_prefix>-"
+  # (modules/deployer scopes repository grants to it).
+  repository_hash = md5(local.repository_full_prefix)
+  repository_cut_prefix = length(var.name_prefix) <= 22 ? join("-", [
+    trimsuffix(substr(local.repository_full_prefix, 0, 23), "-"), substr(local.repository_hash, 0, 6),
+  ]) : "${var.name_prefix}-${substr(local.repository_hash, 0, 29 - length(var.name_prefix))}"
+  repository_prefix = coalesce(var.runner.repository_prefix,
+  length(local.repository_full_prefix) <= 30 ? local.repository_full_prefix : local.repository_cut_prefix)
+  container_name = "migrate"
 
   # Runner image published by this repository to ECR Public. runner-image.yml updates the digest on the
   # release-please branch, so each release pins its own image. The all-zero digest is a placeholder
@@ -80,6 +91,16 @@ locals {
   cached_image         = "${local.account_id}.dkr.ecr.${local.region}.${local.dns_suffix}/${local.repository_prefix}/${local.image_registry_alias}/${local.image_repository}@${local.image_digest}"
   image_uri            = coalesce(var.runner.image_uri, local.cached_image)
   use_pull_through     = var.runner.image_uri == null
+  # A private ECR mirror given in runner.image_uri: its repository gets the pull grant
+  # (<account>.dkr.ecr.<region>.<dns suffix>/<repository>@sha256:...)
+  mirror_ecr = var.runner.image_uri == null ? null : try(regex(
+    "^(?P<account>[0-9]{12})\\.dkr\\.ecr(?:-fips)?\\.(?P<region>[a-z0-9-]+)\\.[a-z0-9.]+/(?P<repository>[^@:]+)(?::[^@]+)?@sha256:",
+  var.runner.image_uri), null)
+  mirror_repository_arn = local.mirror_ecr == null ? null : "arn:${local.partition}:ecr:${local.mirror_ecr.region}:${local.mirror_ecr.account}:repository/${local.mirror_ecr.repository}"
+  # Tag on every task this instance starts (RunTask --propagate-tags TASK_DEFINITION); the pipeline role
+  # may stop only tasks that carry it
+  instance_tag_key   = "pgaurora:schema-migrations"
+  instance_tag_value = local.base_name
 
   ecs_cluster_arn = var.runner.ecs_cluster_arn != null ? var.runner.ecs_cluster_arn : try(aws_ecs_cluster.this[0].arn, null)
 

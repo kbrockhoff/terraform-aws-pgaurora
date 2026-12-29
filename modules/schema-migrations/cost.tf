@@ -19,11 +19,15 @@ module "cost_estimation" {
   enabled = var.enabled && var.cost_assumptions.enabled
   region  = local.region
 
+  fargate_cpu_architecture    = var.runner.cpu_architecture
   fargate_vcpu_hours          = local.cost_task_hours * var.runner.cpu / 1024
   fargate_memory_gb_hours     = local.cost_task_hours * var.runner.memory / 1024
   ecr_storage_gb              = local.use_pull_through ? 0.3 : 0
   s3_storage_gb               = 0.1
   cloudwatch_log_ingestion_gb = 0.02
   cloudwatch_alarm_count      = local.alarms_enabled ? 1 : 0
-  scheduler_invocations       = local.cost_scheduler_invocations
+  # The failure metric: one metric shared by every status filter, published (as 0 or 1) whenever a run
+  # logs a result, so it is billed in every month with at least one run
+  cloudwatch_custom_metric_count = var.cost_assumptions.runs_per_month > 0 ? 1 : 0
+  scheduler_invocations          = local.cost_scheduler_invocations
 }

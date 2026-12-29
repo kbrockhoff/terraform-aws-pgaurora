@@ -22,6 +22,7 @@ EXIT_CODE=0
 ERROR_JSON=""
 VERSION_BEFORE=""
 VERSION_AFTER=""
+ARTIFACT_ERROR=""
 CHILD=""
 LOCK_PID=""
 WATCHDOG=""
@@ -249,7 +250,7 @@ acquire_lock() {
   mkfifo "$WORK/lock.in"
   : > "$WORK/lock.out"
   token
-  psql -X -q -At -v ON_ERROR_STOP=1 -v schema="$HISTORY_SCHEMA" -v wait_s="$wait_s" \
+  psql -X -q -At -v ON_ERROR_STOP=1 -v wait_s="$wait_s" \
     < "$WORK/lock.in" > "$WORK/lock.out" 2>&1 &
   LOCK_PID=$!
   exec 3> "$WORK/lock.in"
@@ -304,9 +305,10 @@ runs_create() {
     || fail 2 failed "could not create $HISTORY_SCHEMA.migration_runs (is $HISTORY_SCHEMA one of the migrator's schemas?)"
 }
 
+# Called with the run lock held and before this run's own row exists, so every row still 'running' is a
+# run that ended without reporting (killed task, lost container).
 runs_sweep() {
-  threshold=$(( $(to_seconds "$RUN_TIMEOUT") + 600 ))
-  psql_q -v op_sweep=1 -v threshold_seconds="$threshold" -f "$LIB/runs.sql" > "$WORK/swept.txt" \
+  psql_q -v op_sweep=1 -f "$LIB/runs.sql" > "$WORK/swept.txt" \
     || fail 2 failed "could not sweep abandoned runs"
   grep -v '^UPDATE' "$WORK/swept.txt" | while IFS= read -r old; do
     [ -n "$old" ] || continue
@@ -398,10 +400,10 @@ conf_non_transactional() { # <file name> -> 0 when its .sql.conf sets executeInT
 # ----
 
 flyway_error_json() { # <flyway json file> -> error object for result.json
-  jq -c --arg wd "$WORK/migrations/" '
+  jq -c -L "$LIB" --arg wd "$WORK/migrations/" 'include "redact";
     (.error // {}) as $e
     | {
-        message: (($e.message // "flyway failed") | split("\n") | map(select(length > 0)) | .[0:6] | join("\n")),
+        message: (($e.message // "flyway failed") | server_message),
         code: ($e.errorCode // null),
         sqlstate: ($e.sqlState // null),
         file: (($e.path // null) | if . == null then null else ltrimstr($wd) end),
@@ -506,11 +508,13 @@ mode_validate() {
   psql_q -v VERBOSITY=verbose -f "$driver" > "$WORK/validate.out" 2> "$WORK/validate.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     line=$(grep -m1 'ERROR:' "$WORK/validate.err" || head -1 "$WORK/validate.err")
-    set_error "$(printf '%s' "$line" | jq -R -c --arg wd "$WORK/migrations/" '
-      capture("^psql:(?<file>[^:]+):(?<line>[0-9]+): ERROR: +(?<sqlstate>[0-9A-Z]{5}): (?<message>.*)$")
-      // {message: .}
-      | if .file then .file |= ltrimstr($wd) | .line |= tonumber else . end')"
-    fail 2 failed "validation failed: $(printf '%s' "$line" | sed "s#$WORK/migrations/##")"
+    err=$(printf '%s' "$line" | jq -R -c -L "$LIB" --arg wd "$WORK/migrations/" 'include "redact";
+      (capture("^psql:(?<file>[^:]+):(?<line>[0-9]+): ERROR: +(?<sqlstate>[0-9A-Z]{5}): (?<message>.*)$")
+       // {message: .})
+      | .message |= redact
+      | if .file then .file |= ltrimstr($wd) | .line |= tonumber else . end')
+    set_error "$err"
+    fail 2 failed "validation failed: $(printf '%s' "$err" | jq -r '[(.file // empty), (.line // empty | tostring), (.sqlstate // empty), .message] | join(": ")')"
   fi
   log "validated $(grep -c '^\\i ' "$driver" || true) files in one transaction (rolled back)"
 }
@@ -533,8 +537,19 @@ snapshot() { # <output file>
   mv "$dump_out.tmp" "$dump_out"
 }
 
-normalize_dump() { # drop pg_dump header comments, \restrict lines and blank lines
-  grep -Ev '^(--|\\(un)?restrict |SET |SELECT pg_catalog.set_config)|^$' "$1" || true
+normalize_dump() { # drop pg_dump comments, \restrict lines, session settings and blank lines
+  # Only outside dollar-quoted bodies: a SET line inside a function body is part of the schema
+  awk '
+    {
+      skip = !inbody && ($0 ~ /^(--|\\(un)?restrict |SET |SELECT pg_catalog\.set_config)/ || $0 ~ /^$/)
+      if (!skip) { print }
+      rest = $0
+      while (match(rest, /\$([A-Za-z_][A-Za-z0-9_]*)?\$/)) {
+        t = substr(rest, RSTART, RLENGTH)
+        if (!inbody) { inbody = 1; tag = t } else if (t == tag) { inbody = 0 }
+        rest = substr(rest, RSTART + RLENGTH)
+      }
+    }' "$1"
 }
 
 mode_apply() {
@@ -565,22 +580,36 @@ mode_apply() {
     if [ "$nt" = true ]; then
       fail 2 failed "non-transactional migration $f failed; it may be partly applied (see the runbook for failed concurrent indexes, then repair)"
     fi
-    fail 2 failed "migration $f failed and was rolled back: $(printf '%s' "$err" | jq -r .message | sed -n '4p')"
+    fail 2 failed "migration $f failed and was rolled back: $(printf '%s' "$err" | jq -r .message)"
   fi
   VERSION_AFTER=$(jq -r '.targetSchemaVersion // ""' "$WORK/migrate.json")
   [ -n "$VERSION_AFTER" ] || VERSION_AFTER=$VERSION_BEFORE
   log "applied $(jq length "$WORK/state/applied.json") migrations; version ${VERSION_AFTER:-none}"
 
+  # FR-028: a missing snapshot is reported in the result (artifact_error) without changing the status:
+  # the migrations are committed, nothing was rolled back
   if snapshot "$WORK/schema.sql"; then
-    s3_put "$WORK/schema.sql" "snapshots/runs/$RUN_ID/schema.sql" "application/sql" || log "warning: could not upload the snapshot"
-    s3_put "$WORK/schema.sql" "snapshots/latest.sql" "application/sql" || log "warning: could not upload latest.sql"
+    s3_put "$WORK/schema.sql" "snapshots/runs/$RUN_ID/schema.sql" "application/sql" \
+      || ARTIFACT_ERROR="could not upload snapshots/runs/$RUN_ID/schema.sql"
+    s3_put "$WORK/schema.sql" "snapshots/latest.sql" "application/sql" \
+      || ARTIFACT_ERROR="${ARTIFACT_ERROR:+$ARTIFACT_ERROR; }could not upload snapshots/latest.sql"
   else
-    log "warning: schema snapshot failed (the migrations are applied)"
+    ARTIFACT_ERROR="pg_dump failed; no schema snapshot for this apply"
+  fi
+  if [ -n "$ARTIFACT_ERROR" ]; then
+    log "warning: $ARTIFACT_ERROR (the migrations are applied and committed; drift checks compare against the previous snapshot)"
   fi
 }
 
+# current_version: the schema version Flyway reports (empty when nothing is applied)
+current_version() {
+  flyway_json "$WORK/version.json" info >/dev/null 2>&1 || return 0
+  jq -r '.schemaVersion // ""' "$WORK/version.json" 2>/dev/null || true
+}
+
 mode_repair() {
-  VERSION_BEFORE=""
+  VERSION_BEFORE=$(current_version)
+  VERSION_AFTER=$VERSION_BEFORE
   rc=0
   flyway_json "$WORK/repair.json" repair || rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -593,9 +622,12 @@ mode_repair() {
       ((.migrationsDeleted // [])[] | {version, description, action: "missing_marked_deleted"}) ]' \
     "$WORK/repair.json" > "$WORK/state/applied.json"
   log "repair: $(jq -r '(.repairActions // []) | join("; ")' "$WORK/repair.json")"
+  VERSION_AFTER=$(current_version)
 }
 
 mode_drift() {
+  VERSION_BEFORE=$(current_version)
+  VERSION_AFTER=$VERSION_BEFORE
   if ! s3_get "snapshots/latest.sql" "$WORK/latest.sql" 2>/dev/null; then
     fail 7 failed "no snapshots/latest.sql yet; run apply first" config
   fi
@@ -646,6 +678,9 @@ write_summary() {
     elif [ "$MODE" = plan ] || [ "$MODE" = validate ] || [ "$MODE" = apply ]; then
       printf 'No pending migrations.\n\n'
     fi
+    if [ -n "$ARTIFACT_ERROR" ]; then
+      printf '> **Warning**: the migrations are applied, but %s.\n\n' "$ARTIFACT_ERROR"
+    fi
     if [ -s "$WORK/drift.diff" ]; then
       printf '<details><summary>Schema drift</summary>\n\n```diff\n'
       head -200 "$WORK/drift.diff"
@@ -691,7 +726,7 @@ on_exit() {
     --arg status "$STATUS" --arg reason "$REASON" --arg git_commit "${GIT_COMMIT:-}" \
     --arg bundle_sha256 "${BUNDLE_SHA256:-}" --arg actor "${ACTOR:-}" --arg run_url "${RUN_URL:-}" \
     --arg version_before "$VERSION_BEFORE" --arg version_after "$VERSION_AFTER" \
-    --arg started_at "$STARTED_AT" --arg ended_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --arg artifact_error "$ARTIFACT_ERROR" --arg started_at "$STARTED_AT" --arg ended_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     --slurpfile pending "$WORK/state/pending.json" --slurpfile applied "$WORK/state/applied.json" \
     --slurpfile destructive "$WORK/state/destructive.json" \
     --slurpfile not_validated "$WORK/state/not_validated.json" \

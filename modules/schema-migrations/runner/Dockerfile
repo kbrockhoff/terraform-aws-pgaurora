@@ -43,7 +43,9 @@ RUN apk add --no-cache \
       tar \
       gzip \
  && addgroup -g 10001 migrate \
- && adduser -D -H -u 10001 -G migrate -s /sbin/nologin migrate
+ && adduser -D -H -u 10001 -G migrate -s /sbin/nologin migrate \
+ && chown 10001:10001 /tmp \
+ && chmod 0700 /tmp
 COPY --from=flyway /opt/flyway /opt/flyway
 COPY --from=flyway /tmp/rds-global-bundle.pem /etc/ssl/rds-global-bundle.pem
 COPY migrate /usr/local/bin/migrate
@@ -58,4 +60,8 @@ ENV PATH="/usr/libexec/postgresql17:/opt/flyway:${PATH}" \
 
 USER 10001
 WORKDIR /tmp
+# The task mounts an empty volume at /tmp (read-only root filesystem). ECS initializes a volume declared
+# here with this directory's owner and mode; without it the volume is root-owned 0755 and uid 10001
+# cannot write its work files.
+VOLUME ["/tmp"]
 ENTRYPOINT ["/usr/local/bin/migrate"]

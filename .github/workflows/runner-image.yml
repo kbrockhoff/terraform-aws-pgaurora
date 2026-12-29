@@ -57,15 +57,29 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Build for scanning
+      # Every published platform is scanned and size-checked before anything is pushed, signed or pinned
+      - name: Build arm64 for scanning
         run: |
           set -eu
-          docker buildx build --platform linux/amd64 --load -t runner:scan "$CONTEXT"
+          docker buildx build --platform linux/arm64 --load -t runner:scan-arm64 "$CONTEXT"
 
-      - name: Scan
+      - name: Scan arm64
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: runner:scan
+          image-ref: runner:scan-arm64
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Build amd64 for scanning
+        run: |
+          set -eu
+          docker buildx build --platform linux/amd64 --load -t runner:scan-amd64 "$CONTEXT"
+
+      - name: Scan amd64
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: runner:scan-amd64
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
@@ -73,12 +87,14 @@ jobs:
       - name: Check the size
         run: |
           set -eu
-          bytes=$(docker save runner:scan | gzip -c | wc -c)
-          echo "Compressed size: $(( bytes / 1048576 )) MB"
-          if [ "$bytes" -gt "$MAX_COMPRESSED_BYTES" ]; then
-            echo "::error::the runner image is over its 300 MB compressed budget"
-            exit 1
-          fi
+          for platform in arm64 amd64; do
+            bytes=$(docker save "runner:scan-$platform" | gzip -c | wc -c)
+            echo "$platform compressed size: $(( bytes / 1048576 )) MB"
+            if [ "$bytes" -gt "$MAX_COMPRESSED_BYTES" ]; then
+              echo "::error::the $platform runner image is over its 300 MB compressed budget"
+              exit 1
+            fi
+          done
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3

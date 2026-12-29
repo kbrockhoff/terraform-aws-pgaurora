@@ -506,7 +506,8 @@ data "aws_pricing_product" "firehose_iceberg_ingest" {
   }
 }
 
-# Fargate ARM64 vCPU hours
+# Fargate ARM64 vCPU hours. Also the source of the x86_64 usagetype: only ARM products carry a
+# cpuArchitecture attribute, and the x86_64 usagetype is the same with "-ARM-" removed (all regions).
 data "aws_pricing_product" "fargate_vcpu_hours" {
   count = local.pricing_enabled && var.fargate_vcpu_hours > 0 ? 1 : 0
 
@@ -528,7 +529,7 @@ data "aws_pricing_product" "fargate_vcpu_hours" {
   }
 }
 
-# Fargate ARM64 memory GB hours
+# Fargate ARM64 memory GB hours (and the x86_64 usagetype, as above)
 data "aws_pricing_product" "fargate_memory_gb_hours" {
   count = local.pricing_enabled && var.fargate_memory_gb_hours > 0 ? 1 : 0
 
@@ -542,6 +543,57 @@ data "aws_pricing_product" "fargate_memory_gb_hours" {
   filters {
     field = "memorytype"
     value = "perGB"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Fargate x86_64 (Linux) vCPU hours
+data "aws_pricing_product" "fargate_x86_vcpu_hours" {
+  count = local.pricing_enabled && var.fargate_vcpu_hours > 0 && var.fargate_cpu_architecture == "X86_64" ? 1 : 0
+
+  service_code = "AmazonECS"
+
+  filters {
+    field = "usagetype"
+    value = replace(jsondecode(data.aws_pricing_product.fargate_vcpu_hours[0].result).product.attributes.usagetype, "-ARM-", "-")
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# Fargate x86_64 (Linux) memory GB hours
+data "aws_pricing_product" "fargate_x86_memory_gb_hours" {
+  count = local.pricing_enabled && var.fargate_memory_gb_hours > 0 && var.fargate_cpu_architecture == "X86_64" ? 1 : 0
+
+  service_code = "AmazonECS"
+
+  filters {
+    field = "usagetype"
+    value = replace(jsondecode(data.aws_pricing_product.fargate_memory_gb_hours[0].result).product.attributes.usagetype, "-ARM-", "-")
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# CloudWatch custom metrics (metric-month, tiered; the first paid tier is used)
+data "aws_pricing_product" "cloudwatch_custom_metrics" {
+  count = local.pricing_enabled && var.cloudwatch_custom_metric_count > 0 ? 1 : 0
+
+  service_code = "AmazonCloudWatch"
+
+  filters {
+    field = "group"
+    value = "Metric"
   }
 
   filters {

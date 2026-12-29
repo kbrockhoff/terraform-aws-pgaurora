@@ -2,7 +2,7 @@
 --
 -- One file, one operation per call, chosen by which psql variable is set:
 --   -v op_create=1                                  create the table
---   -v op_sweep=1  -v threshold_seconds=<n>          mark stale running rows abandoned, print their run_id
+--   -v op_sweep=1                                     mark running rows abandoned (lock held), print their run_id
 --   -v op_start=1  (run_id mode git_commit bundle_sha256 actor run_url version_before)
 --   -v op_finish=1 (run_id status version_before version_after applied error)
 -- Every value arrives as a psql variable and is quoted with :'name', never interpolated into the text.
@@ -10,6 +10,9 @@
 
 \set ON_ERROR_STOP 1
 SET client_min_messages = warning;
+-- Bounded: a run row blocked by another session fails fast instead of outliving RUN_TIMEOUT
+SET statement_timeout = '30s';
+SET lock_timeout = '10s';
 
 \if :{?op_create}
 CREATE TABLE IF NOT EXISTS :"schema".migration_runs (
@@ -38,7 +41,6 @@ UPDATE :"schema".migration_runs
        ended_at = now(),
        error = jsonb_build_object('message', 'run ended without reporting a result (killed or lost)')
  WHERE status = 'running'
-   AND started_at < now() - make_interval(secs => :'threshold_seconds'::double precision)
 RETURNING run_id;
 \endif
 

@@ -167,15 +167,24 @@ The reason is recorded in the run result.
   The first run records that baseline and applies only later versions.
 - **Edited applied file.** `plan` and `apply` fail with `VALIDATE_ERROR`. Revert the edit and add a new
   version. If the edit was deliberate (comments, whitespace), run the workflow with `mode: repair`.
+- **Manual runs** (`repair`, `drift`, a one-off `plan`, the lock test): the example caller
+  (`examples/schema-migrations/caller-workflow.yml`) has a `workflow_dispatch` trigger with `environment`
+  and `mode` inputs. A manual run goes through the same environment and its required reviewers.
 - **Rollback.** Migrations are forward-only: fix forward with a new version. For data loss, restore the
   cluster to a point in time just before the run (its `started_at` is in `migration_runs` and the job
   summary) as a new cluster with `aws rds restore-db-cluster-to-point-in-time`, compare, and copy back what
   was lost. To replace the cluster instead, snapshot the restored cluster and create it through the root
-  module's `cluster_config.snapshot_identifier`.
+  module's `cluster_config.snapshot_identifier`. **Before any run reaches a restored cluster**, stop the bad
+  migration from running again: the restored history predates it, so the next `apply` would see it as
+  pending. In a reviewed pull request, replace the bad file's statements with a no-op (`SELECT 1;`) under
+  the same version, or move it out of the migrations directory and raise later versions past it. Then
+  point this submodule's `database` input at the restored cluster, `terraform apply`, and run `plan` to
+  confirm the pending list before any `apply`.
 - **Failed concurrent index.** A failed `CREATE INDEX CONCURRENTLY` leaves an `INVALID` index and a failed
-  history row (`non_transactional: true` in the result). Drop the index
-  (`DROP INDEX CONCURRENTLY IF EXISTS …`) in a new migration, or by hand and then `mode: repair`, and
-  retry.
+  history row (`non_transactional: true` in the result). Flyway refuses every later run until the failed
+  row is gone, so a new migration cannot clean it up. Drop the index by hand as the migrator
+  (`DROP INDEX CONCURRENTLY IF EXISTS app.<name>;`), run the workflow with `mode: repair` (it removes the
+  failed row, through the environment's approval gate), fix the file if needed, and run `apply` again.
 - **Expand and contract.** Add the new column nullable, backfill in batches, switch the application, and
   drop the old column in a later release behind the destructive marker.
 - **Lock timeouts.** `lock_timeout` failures mean a long transaction held the table. Retry at a quieter

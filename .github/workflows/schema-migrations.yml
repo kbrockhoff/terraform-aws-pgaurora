@@ -17,18 +17,21 @@ on:
         description: GitHub environment the job runs in (its protection rules gate the run)
         type: string
         required: true
+      # The next three default to the environment's variables AWS_REGION, MIGRATIONS_ROLE_ARN and
+      # MIGRATIONS_CONFIG_PARAMETER, read inside this job once the environment is selected (a caller job
+      # without an environment cannot read environment variables)
       aws-region:
-        description: AWS region of the database
+        description: AWS region of the database; empty reads the environment variable AWS_REGION
         type: string
-        required: true
+        default: ""
       role-arn:
-        description: Pipeline role ARN (submodule output pipeline_role_arn)
+        description: Pipeline role ARN (submodule output pipeline_role_arn); empty reads MIGRATIONS_ROLE_ARN
         type: string
-        required: true
+        default: ""
       config-parameter:
-        description: SSM parameter name with the run configuration (submodule output config_parameter_name)
+        description: SSM parameter name with the run configuration (submodule output config_parameter_name); empty reads MIGRATIONS_CONFIG_PARAMETER
         type: string
-        required: true
+        default: ""
       mode:
         description: plan, validate, apply, plan-validate, plan-apply, repair or drift
         type: string
@@ -46,7 +49,7 @@ on:
         type: boolean
         default: true
       timeout-minutes:
-        description: Job timeout; the task is stopped 5 minutes before it
+        description: Job timeout; the task is stopped 5 minutes before it (counted from the job's start)
         type: number
         default: 75
     outputs:
@@ -75,7 +78,9 @@ jobs:
     environment: ${{ inputs.environment }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     concurrency:
-      group: schema-migrations-${{ inputs.config-parameter }}
+      # Environment variables are not readable here, so the group is per environment (one instance per
+      # environment) unless the caller passes config-parameter
+      group: schema-migrations-${{ github.repository }}-${{ inputs.environment }}-${{ inputs.config-parameter }}
       cancel-in-progress: false
     permissions:
       id-token: write
@@ -89,15 +94,27 @@ jobs:
       bundle-sha256: ${{ steps.bundle.outputs.sha256 }}
     env:
       MODE_INPUT: ${{ inputs.mode }}
-      CONFIG_PARAMETER: ${{ inputs.config-parameter }}
       MIGRATIONS_PATH: ${{ inputs.migrations-path }}
       BUNDLE_ARTIFACT: ${{ inputs.bundle-artifact }}
       TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
     steps:
       - name: Check inputs
         id: inputs
+        env:
+          AWS_REGION_IN: ${{ inputs.aws-region || vars.AWS_REGION }}
+          ROLE_ARN_IN: ${{ inputs.role-arn || vars.MIGRATIONS_ROLE_ARN }}
+          CONFIG_PARAMETER_IN: ${{ inputs.config-parameter || vars.MIGRATIONS_CONFIG_PARAMETER }}
+          ENVIRONMENT: ${{ inputs.environment }}
         run: |
           set -eu
+          # The task is stopped 5 minutes before the job timeout, counted from here (the job's first step)
+          job_deadline=$(( $(date +%s) + (TIMEOUT_MINUTES - 5) * 60 ))
+          for v in AWS_REGION_IN ROLE_ARN_IN CONFIG_PARAMETER_IN; do
+            if [ -z "${!v}" ]; then
+              echo "::error::${v%_IN} is empty: pass the input or set the variable in the '$ENVIRONMENT' environment"
+              exit 1
+            fi
+          done
           case "$MODE_INPUT" in
             plan | validate | apply | repair | drift) modes="$MODE_INPUT" ;;
             plan-validate) modes="plan validate" ;;
@@ -107,8 +124,14 @@ jobs:
           if [ "$TIMEOUT_MINUTES" -lt 15 ]; then echo "::error::timeout-minutes must be at least 15"; exit 1; fi
           WORK="$RUNNER_TEMP/schema-migrations"
           mkdir -p "$WORK"
-          echo "WORK=$WORK" >> "$GITHUB_ENV"
           {
+            echo "WORK=$WORK"
+            echo "JOB_DEADLINE=$job_deadline"
+            echo "CONFIG_PARAMETER=$CONFIG_PARAMETER_IN"
+          } >> "$GITHUB_ENV"
+          {
+            echo "aws-region=$AWS_REGION_IN"
+            echo "role-arn=$ROLE_ARN_IN"
             echo "modes=$modes"
             echo "session-seconds=$(( (TIMEOUT_MINUTES + 10) * 60 ))"
             echo "needs-bundle=$([ "$MODE_INPUT" = drift ] && echo false || echo true)"
@@ -130,8 +153,8 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ inputs.role-arn }}
-          aws-region: ${{ inputs.aws-region }}
+          role-to-assume: ${{ steps.inputs.outputs.role-arn }}
+          aws-region: ${{ steps.inputs.outputs.aws-region }}
           role-duration-seconds: ${{ steps.inputs.outputs.session-seconds }}
           role-session-name: schema-migrations-${{ github.run_id }}
 
@@ -222,7 +245,7 @@ jobs:
           container=$(jq -r .container_name "$cfg")
           bucket=$(jq -r .bucket "$cfg")
           netcfg=$(jq -c '{awsvpcConfiguration: {subnets: .subnet_ids, securityGroups: [.security_group_id], assignPublicIp: "DISABLED"}}' "$cfg")
-          deadline=$(( $(date +%s) + (TIMEOUT_MINUTES - 5) * 60 ))
+          deadline=$JOB_DEADLINE
           : > "$WORK/summary.md"
           status=ok
 
@@ -238,7 +261,7 @@ jobs:
                 {name: "RUN_URL", value: $url}] | map(select(.value != "")))}]}')
             aws ecs run-task --cluster "$cluster" --task-definition "$family" --launch-type FARGATE \
               --count 1 --no-enable-execute-command --network-configuration "$netcfg" \
-              --overrides "$overrides" --started-by "gh-$GH_RUN_ID" \
+              --overrides "$overrides" --started-by "gh-$GH_RUN_ID" --propagate-tags TASK_DEFINITION \
               --query 'tasks[0].taskArn' --output text
           }
 
@@ -248,6 +271,8 @@ jobs:
             task=$(run_task "$mode" "$run_id")
             if [ -z "$task" ] || [ "$task" = None ]; then echo "::error::the runner task did not start"; exit 1; fi
             echo "Started $task"
+            # Stopped by the cleanup step if this step fails or the workflow is cancelled while it runs
+            printf '%s\n' "$task" > "$WORK/active-task"
             last=""
             while :; do
               state=$(aws ecs describe-tasks --cluster "$cluster" --tasks "$task" --query 'tasks[0].lastStatus' --output text)
@@ -260,8 +285,11 @@ jobs:
               fi
               sleep 10
             done
+            rm -f "$WORK/active-task"
             aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
-              --query 'tasks[0].{stopped: stoppedReason, exit: containers[0].exitCode, reason: containers[0].reason}' --output json
+              --query 'tasks[0].{stopped: stoppedReason, exit: containers[0].exitCode, reason: containers[0].reason}' --output json \
+              | tee "$WORK/$mode-task.json"
+            exit_code=$(jq -r '.exit // "none"' "$WORK/$mode-task.json")
             echo "::endgroup::"
 
             result="$WORK/$mode-result.json"
@@ -269,6 +297,12 @@ jobs:
               aws s3api get-object --bucket "$bucket" --key "runs/$run_id/summary.md" "$WORK/$mode-summary.md" --output json > /dev/null 2>&1 \
                 || echo "(no summary)" > "$WORK/$mode-summary.md"
               status=$(jq -r .status "$result")
+              # A result.json reporting ok counts only if the runner also exited 0 (an old result, a crash
+              # after the upload or a stopped task must not pass)
+              if [ "$status" = ok ] && [ "$exit_code" != 0 ]; then
+                echo "::error::the runner reported ok but exited with code $exit_code"
+                status=failed
+              fi
             else
               status=failed
               printf "### Schema migrations: \`%s\` failed\n\nThe runner stopped without writing a result. See the run log group.\n" "$mode" > "$WORK/$mode-summary.md"
@@ -286,6 +320,17 @@ jobs:
             [ "$status" = ok ] || break
           done
           cat "$WORK/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop the runner task
+        if: always() && steps.run.outcome != 'success' && steps.run.outcome != 'skipped'
+        run: |
+          set -eu
+          [ -s "$WORK/active-task" ] || exit 0
+          task=$(cat "$WORK/active-task")
+          cluster=$(jq -r .cluster_arn "$WORK/config.json")
+          echo "Stopping $task (the run step did not finish)"
+          aws ecs stop-task --cluster "$cluster" --task "$task" --reason "schema-migrations workflow failed or was cancelled" \
+            --output json > /dev/null
 
       - name: Comment on the pull request
         if: always() && inputs.comment-on-pr && github.event_name == 'pull_request' && steps.run.outputs.status != ''

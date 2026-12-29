@@ -90,7 +90,7 @@ code comes from `/iac.implement`, in `examples/schema-migrations`.
 |---|---|---|
 | History and traceability | Query `schema_migrations.flyway_schema_history` and `migration_runs` | One row per version. Each run row has the commit, run URL and actor. |
 | Edited file rejected | Change `V1__init.sql` in a PR | Validate fails with a checksum mismatch, and nothing runs |
-| Lock | Re-run the same apply twice at once (`workflow_dispatch`) | One applies. The other queues on the workflow concurrency group, or times out with `lock_timeout`. |
+| Lock | Start two manual runs (`workflow_dispatch` in the example caller, mode `plan-apply`) at once | One applies. The other queues on the workflow concurrency group, or times out with `lock_timeout`. |
 | Lock budget | Hold `LOCK TABLE … IN ACCESS EXCLUSIVE MODE` in a session, then apply an `ALTER` | Fails after `lock_timeout` with SQLSTATE `55P03`. App queries are not blocked past the limit. |
 | Destructive gate (UAT, Production) | PR with `ALTER TABLE … DROP COLUMN` | Plan lists it. Apply is blocked (exit 5) until the file has `-- pgaurora:allow-destructive <reason>`. |
 | Concurrent index | `V3__idx.sql` with `CREATE INDEX CONCURRENTLY` + `V3__idx.sql.conf` (`executeInTransaction=false`) | Applies. Validate reports it as `not_validated`. |
@@ -110,10 +110,17 @@ code comes from `/iac.implement`, in `examples/schema-migrations`.
 - **Data loss, or a change that cannot be reversed**:
   1. Point-in-time restore the cluster to just before the run's `started_at`, as a new cluster, following
      the root README restore runbook.
-  2. Validate it, then switch the application over.
-  3. The restored database carries its own history, so later runs continue from there.
-- **A failed `CREATE INDEX CONCURRENTLY`**: `DROP INDEX CONCURRENTLY IF EXISTS <name>` (as a forward
-  migration, or through `repair` after a manual drop), then re-run.
+  2. Stop the bad migration from running again. The restored history predates it, so the next `apply`
+     would treat it as pending and repeat the damage. In a reviewed pull request, replace its statements
+     with a no-op (`SELECT 1;`) under the same version, or remove it and give the fix a later version.
+  3. Point the schema-migrations submodule's `database` input at the restored cluster and apply it, so
+     runs target the restored cluster and not the old one.
+  4. Run `plan` and check the pending list, then validate the data and switch the application over.
+  5. The restored database carries its own history, so later runs continue from there.
+- **A failed `CREATE INDEX CONCURRENTLY`**: Flyway refuses later runs while the failed history row
+  exists, so a forward migration cannot clean it up. Drop the invalid index by hand
+  (`DROP INDEX CONCURRENTLY IF EXISTS <name>`), run `mode: repair` (manual workflow run, approval gate) to
+  remove the failed row, then run `apply` again.
 - **Deliberate change to an applied file** (comment or whitespace): run the workflow with `mode: repair`
   through the environment's approval gate. The run row records it.
 - **A bad runner release**: pin `runner.image_uri` to the previous release's digest (in the previous

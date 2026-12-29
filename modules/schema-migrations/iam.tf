@@ -62,18 +62,38 @@ data "aws_iam_policy_document" "execution" {
   }
 
   # Pulls through the cache: the first pull creates the repository and imports the image
-  statement {
-    sid    = "PullThroughCache"
-    effect = "Allow"
-    actions = [
-      "ecr:BatchCheckLayerAvailability",
-      "ecr:BatchGetImage",
-      "ecr:BatchImportUpstreamImage",
-      "ecr:CreateRepository",
-      "ecr:GetDownloadUrlForLayer",
-    ]
-    resources = ["arn:${local.partition}:ecr:${local.region}:${local.account_id}:repository/${local.repository_prefix}/*"]
+  dynamic "statement" {
+    for_each = local.use_pull_through ? [1] : []
+    content {
+      sid    = "PullThroughCache"
+      effect = "Allow"
+      actions = [
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:BatchGetImage",
+        "ecr:BatchImportUpstreamImage",
+        "ecr:CreateRepository",
+        "ecr:GetDownloadUrlForLayer",
+      ]
+      resources = ["arn:${local.partition}:ecr:${local.region}:${local.account_id}:repository/${local.repository_prefix}/*"]
+    }
   }
+
+  # A private ECR mirror (runner.image_uri): pull only, from that one repository. Images outside ECR
+  # need no grant here.
+  dynamic "statement" {
+    for_each = local.mirror_repository_arn != null ? [1] : []
+    content {
+      sid    = "PullMirror"
+      effect = "Allow"
+      actions = [
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:BatchGetImage",
+        "ecr:GetDownloadUrlForLayer",
+      ]
+      resources = [local.mirror_repository_arn]
+    }
+  }
+
 
   statement {
     sid       = "DecryptCachedImage"
@@ -304,15 +324,46 @@ data "aws_iam_policy_document" "pipeline" {
     }
   }
 
+  # The task definition's tags are copied to the task (RunTask --propagate-tags TASK_DEFINITION)
+  statement {
+    sid       = "TagMigrationTask"
+    effect    = "Allow"
+    actions   = ["ecs:TagResource"]
+    resources = ["arn:${local.partition}:ecs:${local.region}:${local.account_id}:task/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "ecs:CreateAction"
+      values   = ["RunTask"]
+    }
+  }
+
   statement {
     sid       = "WatchMigrationTask"
     effect    = "Allow"
-    actions   = ["ecs:DescribeTasks", "ecs:StopTask"]
+    actions   = ["ecs:DescribeTasks"]
     resources = ["arn:${local.partition}:ecs:${local.region}:${local.account_id}:task/*"]
     condition {
       test     = "ArnEquals"
       variable = "ecs:cluster"
       values   = [local.ecs_cluster_arn]
+    }
+  }
+
+  # Only this instance's tasks, even on a shared cluster
+  statement {
+    sid       = "StopMigrationTask"
+    effect    = "Allow"
+    actions   = ["ecs:StopTask"]
+    resources = ["arn:${local.partition}:ecs:${local.region}:${local.account_id}:task/*"]
+    condition {
+      test     = "ArnEquals"
+      variable = "ecs:cluster"
+      values   = [local.ecs_cluster_arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/${local.instance_tag_key}"
+      values   = [local.instance_tag_value]
     }
   }
 
