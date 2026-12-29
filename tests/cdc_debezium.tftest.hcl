@@ -25,12 +25,6 @@ override_data {
   values = { account_id = "123456789012" }
 }
 
-# The subnets are not real, so neither are their route tables
-override_data {
-  target = data.aws_route_tables.subnet
-  values = { ids = ["rtb-0aaaaaaaaaaaaaaaa"] }
-}
-
 variables {
   name_prefix = "test-app"
   source_database = {
@@ -101,8 +95,8 @@ run "development_defaults" {
     error_message = "Every table is routed to the shared stream"
   }
   assert {
-    condition     = length(aws_vpc_endpoint.interface) == 5 && length(aws_vpc_endpoint.s3) == 1
-    error_message = "Secrets Manager, Kinesis, Logs, ECR API and ECR DKR interface endpoints, plus the S3 gateway"
+    condition     = length(aws_vpc_security_group_egress_rule.to_aws_apis) == 1 && aws_vpc_security_group_egress_rule.to_aws_apis[0].cidr_ipv4 == "0.0.0.0/0"
+    error_message = "The module creates no VPC endpoints; tasks reach AWS APIs on 443 through the VPC's endpoints or NAT"
   }
   assert {
     condition     = one([for x in aws_ecs_cluster.this[0].setting : x.value]) == "disabled" && length(aws_cloudwatch_metric_alarm.running_tasks) == 0
@@ -205,25 +199,5 @@ run "all_tables_has_no_include_list" {
   assert {
     condition     = !anytrue([for e in jsondecode(aws_ecs_task_definition.this[0].container_definitions)[0].environment : e.name == "DEBEZIUM_SOURCE_TABLE_INCLUDE_LIST"])
     error_message = "With all tables only the exclude list applies"
-  }
-}
-
-# Subnets with no route table of their own use the VPC's main table (found by the standalone Terratest)
-run "s3_endpoint_falls_back_to_main_route_table" {
-  command = plan
-  module {
-    source = "./modules/cdc-debezium"
-  }
-  override_data {
-    target = data.aws_route_tables.subnet
-    values = { ids = [] }
-  }
-  override_data {
-    target = data.aws_route_tables.main
-    values = { ids = ["rtb-0mmmmmmmmmmmmmmmm"] }
-  }
-  assert {
-    condition     = toset(aws_vpc_endpoint.s3[0].route_table_ids) == toset(["rtb-0mmmmmmmmmmmmmmmm"])
-    error_message = "Subnets without an associated route table use the main route table"
   }
 }

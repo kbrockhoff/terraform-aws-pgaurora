@@ -14,9 +14,8 @@ It creates:
   `debezium_cdc.debezium_offsets` table on the cluster itself, and the Kinesis sink. Credentials come from the
   replication secret as ECS secrets, never as plain variables.
 - the shared delivery path ([`cdc-kinesis-delivery`](../cdc-kinesis-delivery))
-- interface endpoints for Secrets Manager, Kinesis, CloudWatch Logs and ECR, plus an S3 gateway endpoint
-  for image layers (`network.create_vpc_endpoints`). Endpoints are the largest standing cost of this mode
-  (about $0.01 per endpoint per Availability Zone per hour); share existing ones when the VPC has them.
+- no VPC endpoints: the tasks reach Secrets Manager, Kinesis, CloudWatch Logs, ECR and S3 (image layers)
+  through the VPC's own endpoints or NAT, so place them in subnets that have one of them
 - an EventBridge Scheduler schedule (`redeploy_schedule`, weekly by default) that forces a new deployment,
   so the task picks up the rotated credential well within the rotation period
 - a running-task alarm (Container Insights tiers) and an EventBridge rule that reports tasks stopping with
@@ -45,6 +44,7 @@ minute or two of extra latency, not data loss: offsets resume from the last flus
 | Name | Version |
 | ---- | ------- |
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.11 |
+| <a name="requirement_archive"></a> [archive](#requirement\_archive) | >= 2.4 |
 | <a name="requirement_aws"></a> [aws](#requirement\_aws) | >= 6.50 |
 | <a name="requirement_awscc"></a> [awscc](#requirement\_awscc) | >= 1.112 |
 
@@ -75,23 +75,20 @@ minute or two of extra latency, not data loss: offsets resume from the last flus
 | [aws_ecs_service.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecs_service) | resource |
 | [aws_ecs_task_definition.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecs_task_definition) | resource |
 | [aws_iam_role.execution](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
+| [aws_iam_role.repository_creation](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.scheduler](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.task](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role_policy.execution](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
+| [aws_iam_role_policy.repository_creation](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.scheduler](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.task](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_scheduler_schedule.redeploy](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/scheduler_schedule) | resource |
-| [aws_security_group.endpoints](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/security_group) | resource |
 | [aws_security_group.pipeline](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/security_group) | resource |
-| [aws_vpc_endpoint.interface](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_endpoint) | resource |
-| [aws_vpc_endpoint.s3](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_endpoint) | resource |
 | [aws_vpc_security_group_egress_rule.to_aws_apis](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_egress_rule) | resource |
 | [aws_vpc_security_group_egress_rule.to_cluster](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_egress_rule) | resource |
-| [aws_vpc_security_group_egress_rule.to_endpoints](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_egress_rule) | resource |
-| [aws_vpc_security_group_egress_rule.to_s3](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_egress_rule) | resource |
 | [aws_vpc_security_group_ingress_rule.cluster_from_pipeline](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule) | resource |
-| [aws_vpc_security_group_ingress_rule.endpoints_from_pipeline](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/vpc_security_group_ingress_rule) | resource |
 | [terraform_data.slot_cleanup](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
+| [terraform_data.source_ready](https://registry.terraform.io/providers/hashicorp/terraform/latest/docs/resources/data) | resource |
 
 ## Inputs
 
@@ -99,7 +96,7 @@ minute or two of extra latency, not data loss: offsets resume from the last flus
 | ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_kms_key_arn"></a> [kms\_key\_arn](#input\_kms\_key\_arn) | ARN of the customer managed KMS key for the stream, the DLQ, the logs, the table and cached images | `string` | n/a | yes |
 | <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | Organization unique prefix to use for resource names, usually the parent cluster's name\_prefix | `string` | n/a | yes |
-| <a name="input_network"></a> [network](#input\_network) | VPC and private subnets the Debezium task runs in (2 or more Availability Zones for UAT and above).<br/>create\_vpc\_endpoints adds Secrets Manager, Kinesis, CloudWatch Logs and ECR interface endpoints;<br/>create\_s3\_gateway\_endpoint (null follows create\_vpc\_endpoints) adds the S3 gateway endpoint ECR image<br/>layers need, on the subnets' route tables. Set them false when the VPC already has them or a NAT route. | <pre>object({<br/>    vpc_id                     = string<br/>    subnet_ids                 = list(string)<br/>    create_vpc_endpoints       = optional(bool, true)<br/>    create_s3_gateway_endpoint = optional(bool)<br/>  })</pre> | n/a | yes |
+| <a name="input_network"></a> [network](#input\_network) | VPC and private subnets the Debezium task runs in (2 or more Availability Zones for UAT and above).<br/>The module creates no VPC endpoints: the subnets must reach Secrets Manager, Kinesis, CloudWatch Logs,<br/>ECR and S3 (image layers) through the VPC's own endpoints or NAT. | <pre>object({<br/>    vpc_id     = string<br/>    subnet_ids = list(string)<br/>  })</pre> | n/a | yes |
 | <a name="input_source_database"></a> [source\_database](#input\_source\_database) | The Aurora PostgreSQL cluster to capture from.<br/>- cluster\_arn, master\_secret\_arn: used through the RDS Data API to drop the replication slot and<br/>  offsets table on destroy. The cluster must have the Data API enabled.<br/>- writer\_endpoint, port, database\_name: where Debezium connects. Use the cluster (writer) endpoint.<br/>- cluster\_security\_group\_id: the cluster's security group.<br/>- secret\_arn: Secrets Manager secret with username and password keys for a user that has the<br/>  rds\_replication role, SELECT on the captured tables, and owns offsets\_schema.<br/>- publication\_name: existing publication covering the captured tables.<br/>- offsets\_schema: existing schema where Debezium keeps its offsets table. It is excluded from capture. | <pre>object({<br/>    cluster_arn               = string<br/>    master_secret_arn         = string<br/>    writer_endpoint           = string<br/>    port                      = optional(number, 5432)<br/>    database_name             = string<br/>    cluster_security_group_id = string<br/>    secret_arn                = string<br/>    publication_name          = string<br/>    offsets_schema            = optional(string, "debezium_cdc")<br/>  })</pre> | n/a | yes |
 | <a name="input_table_bucket_arn"></a> [table\_bucket\_arn](#input\_table\_bucket\_arn) | ARN of the S3 table bucket the raw table is written to | `string` | n/a | yes |
 | <a name="input_alarms"></a> [alarms](#input\_alarms) | Pipeline alarms. enabled = null takes the environment default (on for Production and MissionCritical). | <pre>object({<br/>    enabled       = optional(bool)<br/>    sns_topic_arn = optional(string, "")<br/>  })</pre> | `{}` | no |
@@ -112,6 +109,7 @@ minute or two of extra latency, not data loss: offsets resume from the last flus
 | <a name="input_image"></a> [image](#input\_image) | Image supply. create\_pull\_through\_cache\_rule adds an ECR pull-through cache rule for quay.io under repository\_prefix (default <name\_prefix>-quay). Set it false to use an existing rule, and give its prefix. | <pre>object({<br/>    create_pull_through_cache_rule = optional(bool, true)<br/>    repository_prefix              = optional(string)<br/>  })</pre> | `{}` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | Retention of the pipeline's CloudWatch log groups | `number` | `30` | no |
 | <a name="input_redeploy_schedule"></a> [redeploy\_schedule](#input\_redeploy\_schedule) | EventBridge Scheduler expression for the forced redeploy that picks up the rotated credential | `string` | `"rate(7 days)"` | no |
+| <a name="input_source_ready"></a> [source\_ready](#input\_source\_ready) | Opaque value the root module sets from the setup SQL and the replication secret's rotation. The producer starts only after it is known, so the database objects and a valid credential exist first. | `string` | `""` | no |
 | <a name="input_tables"></a> [tables](#input\_tables) | Tables to capture, matching the root module's publication, so the initial snapshot reads only these: whole schemas, schema.table entries, or all = true for every table in the database | <pre>object({<br/>    schemas = optional(list(string), ["public"])<br/>    tables  = optional(list(string), [])<br/>    all     = optional(bool, false)<br/>  })</pre> | `{}` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags/labels to apply to all resources | `map(string)` | `{}` | no |
 

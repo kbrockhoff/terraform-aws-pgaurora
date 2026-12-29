@@ -20,17 +20,11 @@ override_data {
   values = { account_id = "123456789012" }
 }
 
-# The subnets below are not real, so neither is their VPC
+# The subnets are not real, so the nonroutable subnet lookup in their VPC finds nothing; the
+# clients reuse the fake IDs so the per-subnet overrides below cover them too
 override_data {
-  target = data.aws_vpc.database
-  values = {
-    id         = "vpc-1"
-    cidr_block = "10.0.0.0/16"
-    cidr_block_associations = [
-      { association_id = "vpc-cidr-assoc-1", cidr_block = "10.0.0.0/16", state = "associated" },
-      { association_id = "vpc-cidr-assoc-2", cidr_block = "100.64.0.0/16", state = "associated" },
-    ]
-  }
+  target = data.aws_subnets.client
+  values = { ids = ["subnet-a", "subnet-b", "subnet-c"] }
 }
 
 # Made-up database subnets in three Availability Zones (these four overrides), so tests do not
@@ -52,6 +46,22 @@ override_data {
 
 override_data {
   target = data.aws_subnet.database["subnet-c"]
+  values = { availability_zone = "us-east-1c", vpc_id = "vpc-1" }
+}
+
+# The Debezium submodule reads each client subnet's Availability Zone at plan time
+override_data {
+  target = module.cdc_debezium[0].data.aws_subnet.this["subnet-a"]
+  values = { availability_zone = "us-east-1a", vpc_id = "vpc-1" }
+}
+
+override_data {
+  target = module.cdc_debezium[0].data.aws_subnet.this["subnet-b"]
+  values = { availability_zone = "us-east-1b", vpc_id = "vpc-1" }
+}
+
+override_data {
+  target = module.cdc_debezium[0].data.aws_subnet.this["subnet-c"]
   values = { availability_zone = "us-east-1c", vpc_id = "vpc-1" }
 }
 
@@ -202,6 +212,55 @@ run "consumer_cannot_override_logical_replication" {
 # Pipeline modes: wiring between the root and the submodules
 # ----
 
+run "clients_use_given_client_subnets" {
+  command = plan
+
+  variables {
+    network_config = { client_subnet_ids = ["subnet-x", "subnet-y"] }
+    cdc_config = {
+      mode             = "dms"
+      table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+    }
+  }
+
+  assert {
+    condition     = join(",", local.client_subnet_ids) == "subnet-x,subnet-y" && length(data.aws_subnets.client) == 0
+    error_message = "Explicit client subnets skip the nonroutable lookup"
+  }
+  assert {
+    condition     = join(",", output.subnet_ids) == "subnet-a,subnet-b,subnet-c"
+    error_message = "The cluster stays in the database subnets"
+  }
+}
+
+run "clients_need_nonroutable_subnets" {
+  command = plan
+
+  override_data {
+    target = data.aws_subnets.client
+    values = { ids = [] }
+  }
+
+  # external still rotates the cdc_replicator secret; a pipeline mode would also fail on its own
+  # submodule's subnet validation
+  variables {
+    cdc_config = {
+      mode = "external"
+    }
+  }
+
+  expect_failures = [aws_vpc_security_group_ingress_rule.from_password_rotator]
+}
+
+run "no_clients_without_password_users" {
+  command = plan
+
+  assert {
+    condition     = length(local.client_subnet_ids) == 0
+    error_message = "Without password users or a CDC pipeline no clients are placed"
+  }
+}
+
 run "dms_wiring" {
   command = plan
 
@@ -223,6 +282,10 @@ run "dms_wiring" {
   assert {
     condition     = contains(terraform_data.setup[0].input.statements, "CREATE SCHEMA IF NOT EXISTS \"dms_cdc\" AUTHORIZATION \"cdc_replicator\";")
     error_message = "dms mode creates the heartbeat schema owned by the replication user"
+  }
+  assert {
+    condition     = keys(terraform_data.password_seed) == ["cdc_replicator"]
+    error_message = "The replication user's seed password is set on its role so rotation can log in"
   }
   assert {
     condition     = output.cdc_table_name == "cdc_raw_dms" && output.cdc_table_namespace == "test"

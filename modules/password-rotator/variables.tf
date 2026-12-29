@@ -15,7 +15,7 @@ variable "name_prefix" {
 }
 
 variable "subnet_ids" {
-  description = "Private subnet IDs the rotation function runs in, normally the cluster's database subnets"
+  description = "Private subnet IDs the rotation function runs in. They must reach the Secrets Manager API through a VPC endpoint or NAT; the root module uses the subnets tagged nonroutable."
   type        = list(string)
 }
 
@@ -24,10 +24,6 @@ variable "vpc_id" {
   type        = string
 }
 
-variable "vpc_cidr_block" {
-  description = "CIDR block of the VPC, used as the default Secrets Manager egress destination"
-  type        = string
-}
 
 variable "cluster_security_group_id" {
   description = "Security group of the Aurora cluster. The function may reach only this group on the database port."
@@ -51,7 +47,7 @@ variable "kms_key_arn" {
 }
 
 variable "secretsmanager_egress_cidr_blocks" {
-  description = "Where the function reaches the Secrets Manager API on port 443. Null uses vpc_cidr_block, for a Secrets Manager interface endpoint (list every VPC CIDR when the endpoint sits in a secondary CIDR); set [\"0.0.0.0/0\"] when routing through NAT."
+  description = "Where the function reaches the Secrets Manager API on port 443. Null allows 0.0.0.0/0, which covers both a VPC Secrets Manager endpoint and the public endpoint through NAT; list the endpoint's CIDRs to narrow it."
   type        = list(string)
   default     = null
 }

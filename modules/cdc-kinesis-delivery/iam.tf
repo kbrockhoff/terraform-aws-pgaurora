@@ -3,7 +3,7 @@
 # ----
 
 data "aws_iam_policy_document" "channel_assume" {
-  count = var.enabled ? 1 : 0
+  count = local.use_channel ? 1 : 0
 
   statement {
     effect  = "Allow"
@@ -21,7 +21,7 @@ data "aws_iam_policy_document" "channel_assume" {
 }
 
 resource "aws_iam_role" "channel" {
-  count = var.enabled ? 1 : 0
+  count = local.use_channel ? 1 : 0
 
   name               = "${local.base_name}-channel"
   description        = "Kinesis channel delivering ${local.stream_name} to S3 Tables"
@@ -33,7 +33,7 @@ resource "aws_iam_role" "channel" {
 }
 
 data "aws_iam_policy_document" "channel" {
-  count = var.enabled ? 1 : 0
+  count = local.use_channel ? 1 : 0
 
   statement {
     sid    = "ReadStream"
@@ -59,7 +59,11 @@ data "aws_iam_policy_document" "channel" {
   statement {
     sid    = "WriteTable"
     effect = "Allow"
+    # The set AWS documents for streaming tables
+    # (https://docs.aws.amazon.com/streams/latest/dev/data-delivery-iam.html); the service tags the tables
+    # it creates, so TagResource is required
     actions = [
+      "s3tables:CreateNamespace",
       "s3tables:CreateTable",
       "s3tables:GetNamespace",
       "s3tables:GetTable",
@@ -69,6 +73,8 @@ data "aws_iam_policy_document" "channel" {
       "s3tables:GetTableMetadataLocation",
       "s3tables:PutTableData",
       "s3tables:PutTableEncryption",
+      "s3tables:PutTableRecordExpirationConfiguration",
+      "s3tables:TagResource",
       "s3tables:UpdateTableMetadataLocation",
     ]
     resources = [
@@ -100,6 +106,13 @@ data "aws_iam_policy_document" "channel" {
   }
 
   statement {
+    sid       = "ListDeadLetterBucket"
+    effect    = "Allow"
+    actions   = ["s3:ListBucket", "s3:ListBucketMultipartUploads"]
+    resources = [aws_s3_bucket.dlq[0].arn]
+  }
+
+  statement {
     sid       = "WriteLogs"
     effect    = "Allow"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
@@ -115,7 +128,7 @@ data "aws_iam_policy_document" "channel" {
 }
 
 resource "aws_iam_role_policy" "channel" {
-  count = var.enabled ? 1 : 0
+  count = local.use_channel ? 1 : 0
 
   name   = "delivery"
   role   = aws_iam_role.channel[0].id

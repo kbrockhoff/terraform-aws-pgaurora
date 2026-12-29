@@ -32,29 +32,24 @@ locals {
     max(730 - local.cost_serverless_active_hours, 0) * 0.5 * local.instance_count
   ) : 0
 
-  # Change volume through the pipeline: one Kinesis ingest, one channel pass and one month of raw
-  # table growth per month
+  # Change volume through the pipeline: one Kinesis ingest, one delivery pass (channel for Debezium,
+  # Firehose for DMS) and one month of raw table growth per month. The DMS record transform's Lambda
+  # invocations (one per Firehose batch) are not priced.
   cost_cdc_change_gb_month = local.cdc_pipeline != null ? local.cost.cdc_change_gb_per_day * 30.4 : 0
   # Data held beyond the 24 hours of retention included in the on-demand stream price
   cost_cdc_extended_retention_gb_months = local.cdc_pipeline != null ? (
     local.cost.cdc_change_gb_per_day * max(min(local.cdc_stream_retention_hours, 168) - 24, 0) / 24
   ) : 0
 
-  # Interface endpoints, one network interface per subnet: Secrets Manager and Kinesis for DMS,
-  # plus CloudWatch Logs and the two ECR endpoints for Debezium
-  cost_cdc_endpoint_count = local.cdc_pipeline != null && var.cdc_config.create_vpc_endpoints ? (
-    local.cdc_pipeline == "dms" ? 2 : 5
-  ) * length(local.subnet_ids) : 0
-
   # DMS replication instance storage: the submodule's environment default
   cost_cdc_dms_storage_gb = local.cdc_pipeline == "dms" ? (
     contains(["Production", "MissionCritical"], var.environment_type) ? 100 : 50
   ) : 0
 
-  # CDC alarms: slot lag and transaction logs on the cluster; data freshness, failed rows and
-  # dead-letter deliveries on the channel; source and target latency on the DMS task; running
-  # tasks on the Debezium service where Container Insights is on
-  cost_cdc_alarm_count = local.cdc_alarms_enabled ? 2 + (local.cdc_pipeline != null ? 3 : 0) + (
+  # CDC alarms: slot lag and transaction logs on the cluster; data freshness and failed rows on the
+  # delivery, plus dead-letter deliveries on the Debezium channel; source and target latency on the
+  # DMS task; running tasks on the Debezium service where Container Insights is on
+  cost_cdc_alarm_count = local.cdc_alarms_enabled ? 2 + (local.cdc_pipeline == "dms" ? 2 : local.cdc_pipeline == "debezium" ? 3 : 0) + (
     local.cdc_pipeline == "dms" ? 2 : 0) + (
     local.cdc_pipeline == "debezium" && local.cdc_env.container_insights ? 1 : 0
   ) : 0
@@ -105,9 +100,9 @@ module "pricing" {
   kinesis_stream_hours                 = local.cdc_pipeline != null ? 730 : 0
   kinesis_ingest_gb                    = local.cost_cdc_change_gb_month
   kinesis_extended_retention_gb_months = local.cost_cdc_extended_retention_gb_months
-  kinesis_channel_processed_gb         = local.cost_cdc_change_gb_month
+  kinesis_channel_processed_gb         = local.cdc_pipeline == "debezium" ? local.cost_cdc_change_gb_month : 0
+  firehose_iceberg_ingest_gb           = local.cdc_pipeline == "dms" ? local.cost_cdc_change_gb_month : 0
   fargate_vcpu_hours                   = local.cdc_pipeline == "debezium" ? local.cdc_debezium_cpu / 1024 * 730 : 0
   fargate_memory_gb_hours              = local.cdc_pipeline == "debezium" ? local.cdc_debezium_memory / 1024 * 730 : 0
-  vpc_endpoint_hours                   = local.cost_cdc_endpoint_count * 730
   s3tables_storage_gb                  = local.cost_cdc_change_gb_month
 }

@@ -34,8 +34,8 @@ locals {
   # DMS publishes task metrics under its resource identifier, so it is set to a predictable value
   task_resource_identifier = "${var.name_prefix}-cdc"
 
-  # DMS reaches Kinesis through per-account hostnames since 3.6.1; with the interface endpoint, the
-  # regional hostname is forced so private DNS resolves it (spike S2b)
+  # DMS reaches Kinesis through per-account hostnames since 3.6.1. The regional hostname is forced so a
+  # VPC Kinesis endpoint's private DNS resolves it; through NAT it reaches the public endpoint (spike S2b)
   kinesis_endpoint_override = "KinesisEndpointOverride=https://kinesis.${local.region}.${local.dns_suffix}"
 
   ca_certificate_pem = coalesce(var.replication.ca_certificate_pem, file("${path.module}/certs/rds-global-bundle.pem"))
@@ -77,6 +77,11 @@ locals {
     }
     FullLoadSettings = {
       TargetTablePrepMode = "DO_NOTHING"
+    }
+    ErrorBehavior = {
+      # A new database often has no tables in the captured schemas yet; tables created later are
+      # captured without a pipeline change (FR-017)
+      FailOnNoTablesCaptured = false
     }
     BeforeImageSettings = {
       EnableBeforeImage = true

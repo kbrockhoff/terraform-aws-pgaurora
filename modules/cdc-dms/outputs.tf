@@ -28,9 +28,14 @@ output "stream_name" {
   value       = module.delivery.stream_name
 }
 
-output "channel_arn" {
-  description = "ARN of the Kinesis channel writing the raw table"
-  value       = module.delivery.channel_arn
+output "firehose_arn" {
+  description = "ARN of the Data Firehose stream writing the raw table"
+  value       = module.delivery.firehose_arn
+}
+
+output "transform_function_name" {
+  description = "Lambda function that adds captured_at to each DMS record for Firehose"
+  value       = module.delivery.transform_function_name
 }
 
 output "namespace" {
@@ -49,6 +54,6 @@ output "dlq_bucket_name" {
 }
 
 output "log_group_name" {
-  description = "CloudWatch log group of the delivery channel. DMS task logs are in dms-tasks-<instance>."
+  description = "CloudWatch log group of the Firehose delivery. DMS task logs are in dms-tasks-<instance>."
   value       = module.delivery.log_group_name
 }

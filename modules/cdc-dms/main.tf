@@ -1,5 +1,7 @@
 # ----
-# Shared delivery: Kinesis stream, Glue schema, channel and DLQ (modules/cdc-kinesis-delivery)
+# Shared delivery: Kinesis stream, record transform, Data Firehose and DLQ (modules/cdc-kinesis-delivery).
+# DMS records carry their timestamp only inside metadata, and a Kinesis channel can only partition on a
+# top-level field, so DMS delivers through Firehose with a Lambda that adds captured_at.
 # ----
 
 module "delivery" {
@@ -11,12 +13,16 @@ module "delivery" {
   tags        = var.tags
   data_tags   = var.data_tags
 
-  kms_key_arn               = var.kms_key_arn
-  table_bucket_arn          = var.table_bucket_arn
-  namespace                 = local.namespace
-  table_name                = var.delivery.table_name
-  schema_definition         = file("${path.module}/schemas/dms-raw.json")
-  partition_source_column   = "metadata.timestamp"
+  kms_key_arn      = var.kms_key_arn
+  table_bucket_arn = var.table_bucket_arn
+  namespace        = local.namespace
+  table_name       = var.delivery.table_name
+  delivery_method  = "firehose"
+  firehose = {
+    table_metadata_json   = file("${path.module}/schemas/dms-raw-table.json")
+    transform_source_path = "${path.module}/functions/dms_transform.py"
+    catalog_access        = var.delivery.catalog_access
+  }
   data_freshness_seconds    = var.delivery.data_freshness_seconds
   stream_retention_hours    = local.stream_retention_hours
   subscriber_principal_arns = var.delivery.subscriber_principal_arns
@@ -33,6 +39,14 @@ module "delivery" {
 # Replication instance (FR-022)
 # ----
 
+# DMS refuses to remove a subnet the replication instance uses, so a subnet change replaces the
+# subnet group and the instance together (and with it the task) instead of updating the group
+resource "terraform_data" "subnets" {
+  count = var.enabled ? 1 : 0
+
+  input = sort(var.network.subnet_ids)
+}
+
 resource "aws_dms_replication_subnet_group" "this" {
   count = var.enabled ? 1 : 0
 
@@ -46,6 +60,10 @@ resource "aws_dms_replication_subnet_group" "this" {
 
   # DMS needs dms-vpc-role before it can create a subnet group
   depends_on = [aws_iam_role_policy_attachment.dms_vpc]
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.subnets]
+  }
 }
 
 resource "aws_dms_replication_instance" "this" {
@@ -68,6 +86,10 @@ resource "aws_dms_replication_instance" "this" {
   })
 
   depends_on = [aws_iam_role_policy_attachment.dms_cloudwatch_logs]
+
+  lifecycle {
+    replace_triggered_by = [terraform_data.subnets]
+  }
 }
 
 # CA bundle for verify-full TLS to the cluster

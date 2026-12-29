@@ -72,11 +72,10 @@ variable "source_database" {
 }
 
 variable "network" {
-  description = "VPC and private subnets the replication instance runs in. create_vpc_endpoints adds Secrets Manager and Kinesis interface endpoints; set false when the VPC already has them or a NAT route."
+  description = "VPC and private subnets the replication instance runs in. The module creates no VPC endpoints: the subnets must reach Secrets Manager and Kinesis through the VPC's own endpoints or NAT."
   type = object({
-    vpc_id               = string
-    subnet_ids           = list(string)
-    create_vpc_endpoints = optional(bool, true)
+    vpc_id     = string
+    subnet_ids = list(string)
   })
 
   validation {
@@ -124,7 +123,11 @@ variable "tables" {
 }
 
 variable "delivery" {
-  description = "Raw table and stream settings. Null values take the environment defaults."
+  description = <<-EOT
+    Raw table and stream settings. Null values take the environment defaults.
+    catalog_access: lake_formation (default) when the account's S3 Tables analytics integration is managed
+    by Lake Formation, so the module grants the Firehose role on the table; iam when it is not.
+  EOT
   type = object({
     namespace                 = optional(string)
     table_name                = optional(string, "cdc_raw_dms")
@@ -132,8 +135,14 @@ variable "delivery" {
     stream_retention_hours    = optional(number)
     subscriber_principal_arns = optional(list(string), [])
     remove_table_on_destroy   = optional(bool, false)
+    catalog_access            = optional(string, "lake_formation")
   })
   default = {}
+
+  validation {
+    condition     = contains(["lake_formation", "iam"], var.delivery.catalog_access)
+    error_message = "delivery.catalog_access must be lake_formation or iam."
+  }
 }
 
 variable "replication" {
@@ -182,4 +191,10 @@ variable "log_retention_days" {
   description = "Retention of the pipeline's CloudWatch log groups"
   type        = number
   default     = 30
+}
+
+variable "source_ready" {
+  description = "Opaque value the root module sets from the setup SQL and the replication secret's rotation. The producer starts only after it is known, so the database objects and a valid credential exist first."
+  type        = string
+  default     = ""
 }

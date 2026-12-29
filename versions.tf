@@ -10,6 +10,11 @@ terraform {
       version               = ">= 6.50"
       configuration_aliases = [aws.pricing]
     }
+    archive = {
+      source = "hashicorp/archive"
+      # Packages the Firehose record transform of the dms CDC mode
+      version = ">= 2.4"
+    }
     awscc = {
       source = "hashicorp/awscc"
       # Used only for awscc_kinesis_channel (CDC delivery to S3 Tables); hashicorp/aws has no

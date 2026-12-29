@@ -3,7 +3,7 @@
 # ----
 
 resource "aws_glue_registry" "this" {
-  count = var.enabled ? 1 : 0
+  count = local.use_channel ? 1 : 0
 
   registry_name = local.base_name
   description   = "Raw change record schema for ${local.stream_name}"
@@ -12,7 +12,7 @@ resource "aws_glue_registry" "this" {
 }
 
 resource "aws_glue_schema" "this" {
-  count = var.enabled ? 1 : 0
+  count = local.use_channel ? 1 : 0
 
   schema_name       = "${local.base_name}-raw"
   registry_arn      = aws_glue_registry.this[0].arn
@@ -24,6 +24,7 @@ resource "aws_glue_schema" "this" {
   tags = var.tags
 }
 
+# Delivery log group for either method (the name keeps the resource address stable for channels)
 resource "aws_cloudwatch_log_group" "channel" {
   count = var.enabled ? 1 : 0
 
@@ -37,7 +38,9 @@ resource "aws_cloudwatch_log_group" "channel" {
 }
 
 # The namespace may already exist (shared bucket) and outlives the pipeline when the table is kept,
-# so it is created idempotently instead of managed as a resource. The channel creates the table.
+# so it is created idempotently instead of managed as a resource. The channel creates its streaming
+# table; for Firehose the script creates the table too, with the given columns, so it can be kept on
+# destroy like a channel's.
 resource "terraform_data" "table" {
   count = var.enabled ? 1 : 0
 
@@ -49,9 +52,17 @@ resource "terraform_data" "table" {
     table_name       = var.table_name
     remove_table     = var.remove_table_on_destroy
     script           = "${path.module}/scripts/table-lifecycle.sh"
+    table_metadata   = local.use_firehose ? jsonencode(jsondecode(var.firehose.table_metadata_json)) : ""
+    kms_key_arn      = var.kms_key_arn
   }
 
-  triggers_replace = [var.table_bucket_arn, var.namespace, var.table_name]
+  # Switching methods changes who creates the table. The list is unchanged for channels, so existing
+  # channel pipelines are not replaced (replacement runs the destroy step, which may remove the table).
+  # Later schema edits in table_metadata are not applied to an existing table.
+  triggers_replace = concat(
+    [var.table_bucket_arn, var.namespace, var.table_name],
+    local.use_firehose ? ["firehose"] : [],
+  )
 
   provisioner "local-exec" {
     command = "sh '${self.input.script}' create"
@@ -60,6 +71,8 @@ resource "terraform_data" "table" {
       TABLE_BUCKET_ARN = self.input.table_bucket_arn
       NAMESPACE        = self.input.namespace
       TABLE_NAME       = self.input.table_name
+      TABLE_METADATA   = self.input.table_metadata
+      KMS_KEY_ARN      = self.input.kms_key_arn
     }
   }
 
@@ -77,7 +90,7 @@ resource "terraform_data" "table" {
 }
 
 resource "awscc_kinesis_channel" "this" {
-  count = var.enabled ? 1 : 0
+  count = local.use_channel ? 1 : 0
 
   channel_name               = local.channel_name
   service_execution_role_arn = aws_iam_role.channel[0].arn

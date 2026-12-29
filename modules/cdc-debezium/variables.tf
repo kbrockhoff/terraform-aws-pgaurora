@@ -73,15 +73,12 @@ variable "source_database" {
 variable "network" {
   description = <<-EOT
     VPC and private subnets the Debezium task runs in (2 or more Availability Zones for UAT and above).
-    create_vpc_endpoints adds Secrets Manager, Kinesis, CloudWatch Logs and ECR interface endpoints;
-    create_s3_gateway_endpoint (null follows create_vpc_endpoints) adds the S3 gateway endpoint ECR image
-    layers need, on the subnets' route tables. Set them false when the VPC already has them or a NAT route.
+    The module creates no VPC endpoints: the subnets must reach Secrets Manager, Kinesis, CloudWatch Logs,
+    ECR and S3 (image layers) through the VPC's own endpoints or NAT.
   EOT
   type = object({
-    vpc_id                     = string
-    subnet_ids                 = list(string)
-    create_vpc_endpoints       = optional(bool, true)
-    create_s3_gateway_endpoint = optional(bool)
+    vpc_id     = string
+    subnet_ids = list(string)
   })
 
   validation {
@@ -230,4 +227,10 @@ variable "log_retention_days" {
   description = "Retention of the pipeline's CloudWatch log groups"
   type        = number
   default     = 30
+}
+
+variable "source_ready" {
+  description = "Opaque value the root module sets from the setup SQL and the replication secret's rotation. The producer starts only after it is known, so the database objects and a valid credential exist first."
+  type        = string
+  default     = ""
 }

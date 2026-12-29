@@ -56,8 +56,7 @@ locals {
   slot_name         = "${local.identifier_prefix}_debezium"
   offsets_table     = "debezium_offsets"
 
-  create_s3_gateway_endpoint = var.enabled && coalesce(var.network.create_s3_gateway_endpoint, var.network.create_vpc_endpoints)
-  availability_zones         = distinct([for s in data.aws_subnet.this : s.availability_zone])
+  availability_zones = distinct([for s in data.aws_subnet.this : s.availability_zone])
 
   # The publication limits streaming, but the snapshot reads whatever matches these filters, so they
   # follow the same selection. Debezium matches each regular expression against the whole schema.table.

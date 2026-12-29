@@ -13,14 +13,15 @@ The root module calls this submodule automatically when `users_config.app_users`
 Each secret holds `engine`, `host`, `port`, `dbname`, `username`, `password` and `masterarn`. On rotation, the
 function signs in with the master secret (`masterarn`) and sets a new password on the alternate user
 (`<user>` ↔ `<user>_clone`), then switches the secret to it. Both roles must exist, with `<user>_clone` a
-member of `<user>`; the root module's setup SQL creates them.
+member of `<user>`; the root module's setup SQL creates them. New passwords are 32 letters and digits
+(`excludePunctuation`), because AWS DMS cannot read a secret whose password holds some punctuation.
 
 ## Network
 
 - The function's security group allows egress on the database port **only** to `cluster_security_group_id`,
   and HTTPS to `secretsmanager_egress_cidr_blocks`.
-- The function must reach the Secrets Manager API: through a Secrets Manager interface endpoint in the VPC
-  (the default, which allows HTTPS to `vpc_cidr_block`) or through NAT (`["0.0.0.0/0"]`).
+- The function must reach the Secrets Manager API through the VPC's Secrets Manager endpoint or NAT. The
+  default egress allows HTTPS to `0.0.0.0/0`, which covers both; list the endpoint's CIDRs to narrow it.
 - Admit the function on the cluster security group with an ingress rule from `security_group_id` (the root
   module does this for its own password users).
 
@@ -41,9 +42,8 @@ module "password_rotator" {
   source = "kbrockhoff/pgaurora/aws//modules/password-rotator"
 
   name_prefix               = "orders-prd"
-  subnet_ids                = module.db.subnet_ids
+  subnet_ids                = data.aws_subnets.nonroutable.ids # subnets with a path to Secrets Manager
   vpc_id                    = module.db.vpc_id
-  vpc_cidr_block            = data.aws_vpc.this.cidr_block
   cluster_security_group_id = module.db.security_group_id
   master_secret_arn         = module.db.master_secret_arn
   kms_key_arn               = module.db.kms_key_arn
@@ -86,14 +86,13 @@ No modules.
 | <a name="input_kms_key_arn"></a> [kms\_key\_arn](#input\_kms\_key\_arn) | ARN of the KMS key that encrypts the master secret, the rotated secrets and the function's log group | `string` | n/a | yes |
 | <a name="input_master_secret_arn"></a> [master\_secret\_arn](#input\_master\_secret\_arn) | ARN of the cluster's master user secret, used by the alternating-users strategy to manage users | `string` | n/a | yes |
 | <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | Organization unique prefix to use for resource names. Usually the parent cluster's name\_prefix. | `string` | n/a | yes |
-| <a name="input_subnet_ids"></a> [subnet\_ids](#input\_subnet\_ids) | Private subnet IDs the rotation function runs in, normally the cluster's database subnets | `list(string)` | n/a | yes |
-| <a name="input_vpc_cidr_block"></a> [vpc\_cidr\_block](#input\_vpc\_cidr\_block) | CIDR block of the VPC, used as the default Secrets Manager egress destination | `string` | n/a | yes |
+| <a name="input_subnet_ids"></a> [subnet\_ids](#input\_subnet\_ids) | Private subnet IDs the rotation function runs in. They must reach the Secrets Manager API through a VPC endpoint or NAT; the root module uses the subnets tagged nonroutable. | `list(string)` | n/a | yes |
 | <a name="input_vpc_id"></a> [vpc\_id](#input\_vpc\_id) | ID of the VPC containing the subnets | `string` | n/a | yes |
 | <a name="input_application_version"></a> [application\_version](#input\_application\_version) | Semantic version of the SecretsManagerRDSPostgreSQLRotationMultiUser application to deploy. Null deploys the latest published version. | `string` | `"1.1.770"` | no |
 | <a name="input_db_port"></a> [db\_port](#input\_db\_port) | Port the cluster listens on | `number` | `5432` | no |
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources | `bool` | `true` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | Retention of the rotation function's log group | `number` | `30` | no |
-| <a name="input_secretsmanager_egress_cidr_blocks"></a> [secretsmanager\_egress\_cidr\_blocks](#input\_secretsmanager\_egress\_cidr\_blocks) | Where the function reaches the Secrets Manager API on port 443. Null uses vpc\_cidr\_block, for a Secrets Manager interface endpoint (list every VPC CIDR when the endpoint sits in a secondary CIDR); set ["0.0.0.0/0"] when routing through NAT. | `list(string)` | `null` | no |
+| <a name="input_secretsmanager_egress_cidr_blocks"></a> [secretsmanager\_egress\_cidr\_blocks](#input\_secretsmanager\_egress\_cidr\_blocks) | Where the function reaches the Secrets Manager API on port 443. Null allows 0.0.0.0/0, which covers both a VPC Secrets Manager endpoint and the public endpoint through NAT; list the endpoint's CIDRs to narrow it. | `list(string)` | `null` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags to apply to all resources | `map(string)` | `{}` | no |
 
 ## Outputs

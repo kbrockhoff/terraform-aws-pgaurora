@@ -42,9 +42,9 @@ locals {
     var.kinesis_ingest_gb > 0 ? { kinesis_ingest = data.aws_pricing_product.kinesis_ingest[0].result } : {},
     var.kinesis_extended_retention_gb_months > 0 ? { kinesis_extended_retention = data.aws_pricing_product.kinesis_extended_retention[0].result } : {},
     var.kinesis_channel_processed_gb > 0 ? { kinesis_channel_processed = data.aws_pricing_product.kinesis_channel_processed[0].result } : {},
+    var.firehose_iceberg_ingest_gb > 0 ? { firehose_iceberg_ingest = data.aws_pricing_product.firehose_iceberg_ingest[0].result } : {},
     var.fargate_vcpu_hours > 0 ? { fargate_vcpu_hours = data.aws_pricing_product.fargate_vcpu_hours[0].result } : {},
     var.fargate_memory_gb_hours > 0 ? { fargate_memory_gb_hours = data.aws_pricing_product.fargate_memory_gb_hours[0].result } : {},
-    var.vpc_endpoint_hours > 0 ? { vpc_endpoint_hours = data.aws_pricing_product.vpc_endpoint_hours[0].result } : {},
     var.s3tables_storage_gb > 0 ? { s3tables_storage = data.aws_pricing_product.s3tables_storage[0].result } : {},
   ) : {}
 
@@ -69,9 +69,9 @@ locals {
     kinesis_ingest              = 0.08       # per GB ingested, on-demand
     kinesis_extended_retention  = 0.10       # per GB-month retained beyond 24 hours
     kinesis_channel_processed   = 0.035      # per GB processed to S3 Tables, On-demand Standard
+    firehose_iceberg_ingest     = 0.045      # per GB from Kinesis to Iceberg tables, first tier
     fargate_vcpu_hours          = 0.03238    # per vCPU-hour, ARM64
     fargate_memory_gb_hours     = 0.00356    # per GB-hour, ARM64
-    vpc_endpoint_hours          = 0.01       # per interface endpoint-hour per AZ
     s3tables_storage            = 0.0265     # per GB-month, first tier
   }
 
@@ -123,9 +123,9 @@ locals {
     kinesis_ingest              = var.kinesis_ingest_gb * local.unit_prices.kinesis_ingest
     kinesis_extended_retention  = var.kinesis_extended_retention_gb_months * local.unit_prices.kinesis_extended_retention
     kinesis_channel_processed   = var.kinesis_channel_processed_gb * local.unit_prices.kinesis_channel_processed
+    firehose_iceberg_ingest     = var.firehose_iceberg_ingest_gb * local.unit_prices.firehose_iceberg_ingest
     fargate_vcpu_hours          = var.fargate_vcpu_hours * local.unit_prices.fargate_vcpu_hours
     fargate_memory_gb_hours     = var.fargate_memory_gb_hours * local.unit_prices.fargate_memory_gb_hours
-    vpc_endpoint_hours          = var.vpc_endpoint_hours * local.unit_prices.vpc_endpoint_hours
     s3tables_storage            = var.s3tables_storage_gb * local.unit_prices.s3tables_storage
   }
 

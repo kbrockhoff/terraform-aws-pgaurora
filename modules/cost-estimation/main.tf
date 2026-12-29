@@ -479,6 +479,33 @@ data "aws_pricing_product" "kinesis_channel_processed" {
   }
 }
 
+# Data Firehose from a Kinesis stream to Apache Iceberg Tables (GB ingested, first tier)
+data "aws_pricing_product" "firehose_iceberg_ingest" {
+  count = local.pricing_enabled && var.firehose_iceberg_ingest_gb > 0 ? 1 : 0
+
+  service_code = "AmazonKinesisFirehose"
+
+  filters {
+    field = "group"
+    value = "Batch Processing"
+  }
+
+  filters {
+    field = "operation"
+    value = "GetKinesisRecords"
+  }
+
+  filters {
+    field = "description"
+    value = "Per GB of data ingested or delivered to Apache Iceberg Tables from Kinesis Streams"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
 # Fargate ARM64 vCPU hours
 data "aws_pricing_product" "fargate_vcpu_hours" {
   count = local.pricing_enabled && var.fargate_vcpu_hours > 0 ? 1 : 0
@@ -515,33 +542,6 @@ data "aws_pricing_product" "fargate_memory_gb_hours" {
   filters {
     field = "memorytype"
     value = "perGB"
-  }
-
-  filters {
-    field = "regionCode"
-    value = var.region
-  }
-}
-
-# Interface VPC endpoint hours, per endpoint per Availability Zone
-data "aws_pricing_product" "vpc_endpoint_hours" {
-  count = local.pricing_enabled && var.vpc_endpoint_hours > 0 ? 1 : 0
-
-  service_code = "AmazonVPC"
-
-  filters {
-    field = "productFamily"
-    value = "VpcEndpoint"
-  }
-
-  filters {
-    field = "endpointType"
-    value = "PrivateLink"
-  }
-
-  filters {
-    field = "groupDescription"
-    value = "Hourly charge for VPC Endpoints"
   }
 
   filters {

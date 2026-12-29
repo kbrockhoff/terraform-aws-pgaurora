@@ -44,7 +44,7 @@ variable "environment_type" {
 }
 
 variable "networktags_name" {
-  description = "Name of the network tags key used for subnet classification. Database subnets are found by the value 'database'."
+  description = "Name of the network tags key used for subnet classification. Database subnets are found by the value 'database', client subnets by 'nonroutable'."
   type        = string
   default     = "NetworkTags"
 
@@ -173,11 +173,16 @@ variable "network_config" {
   description = <<-EOT
     Network placement and access.
     - subnet_ids: explicit database subnet IDs. Empty uses subnets tagged <networktags_name> = "database".
+    - client_subnet_ids: subnets for the database clients the module runs (password rotation function,
+      DMS replication instance, Debezium tasks). Empty uses the VPC's subnets tagged
+      <networktags_name> = "nonroutable". They must reach AWS APIs through the VPC's endpoints or NAT;
+      the module creates no VPC endpoints.
     - allowed_security_group_ids: security groups admitted on the database port. Empty by default.
     - allowed_cidr_blocks: IPv4 CIDR blocks admitted on the database port. Empty by default.
   EOT
   type = object({
     subnet_ids                 = optional(list(string), [])
+    client_subnet_ids          = optional(list(string), [])
     allowed_security_group_ids = optional(list(string), [])
     allowed_cidr_blocks        = optional(list(string), [])
   })
@@ -234,8 +239,8 @@ variable "users_config" {
     - human_users: map of user name to access (default "read_only") and schemas, IAM login only.
     - password_rotation_days: rotation schedule for password users.
     - secretsmanager_egress_cidr_blocks: where the rotator reaches the Secrets Manager API on 443.
-      Null uses every IPv4 CIDR associated with the VPC (for a Secrets Manager interface endpoint,
-      whose security group must also admit the database subnets on 443).
+      Null allows 0.0.0.0/0, which covers both the VPC's Secrets Manager endpoint and the public
+      endpoint through NAT. List the endpoint's CIDRs to narrow it.
   EOT
   type = object({
     app_users = optional(map(object({
@@ -522,12 +527,12 @@ variable "cdc_config" {
     - data_freshness_seconds: delivery buffering window, 300 to 900.
     - stream_retention_hours: Kinesis retention. Null uses the environment default (24 h Baseline, 7 days otherwise).
     - subscriber_principal_arns: IAM principals allowed to read the stream.
-    - create_vpc_endpoints: create interface endpoints for the pipeline. Set false when the VPC already
-      has them or routes through NAT.
     - remove_tables_on_destroy: delete the raw table when the pipeline is destroyed.
     CDC alarms follow alarms_config.enabled and go to the module's alarm topic.
     - dms: instance_class, multi_az, create_dms_service_roles (the account-level dms-vpc-role and
-      dms-cloudwatch-logs-role; set false when they already exist).
+      dms-cloudwatch-logs-role; set false when they already exist), catalog_access: lake_formation
+      (default) when Lake Formation manages the account's S3 Tables analytics integration, so the
+      module grants the Firehose role on the raw table (the deployer must be allowed to grant), or iam.
     - debezium: image_tag, cpu, memory, create_pull_through_cache_rule, image_repository_prefix,
       redeploy_schedule.
   EOT
@@ -550,12 +555,12 @@ variable "cdc_config" {
     data_freshness_seconds    = optional(number, 300)
     stream_retention_hours    = optional(number)
     subscriber_principal_arns = optional(list(string), [])
-    create_vpc_endpoints      = optional(bool, true)
     remove_tables_on_destroy  = optional(bool, false)
     dms = optional(object({
       instance_class           = optional(string)
       multi_az                 = optional(bool)
       create_dms_service_roles = optional(bool, true)
+      catalog_access           = optional(string, "lake_formation")
     }), {})
     debezium = optional(object({
       image_tag                      = optional(string)
@@ -573,6 +578,11 @@ variable "cdc_config" {
     condition     = contains(["none", "external", "dms", "debezium"], var.cdc_config.mode)
     error_message = "cdc_config.mode must be one of: none, external, dms, debezium."
   }
+  validation {
+    condition     = contains(["lake_formation", "iam"], var.cdc_config.dms.catalog_access)
+    error_message = "cdc_config.dms.catalog_access must be lake_formation or iam."
+  }
+
 
   validation {
     condition = (

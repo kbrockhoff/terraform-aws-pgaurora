@@ -8,8 +8,15 @@ locals {
   base_name    = "${var.name_prefix}-cdc-${var.pipeline}"
   stream_name  = local.base_name
   channel_name = local.base_name
-  # Per pipeline, so switching between dms and debezium never creates a name that still exists
-  log_group_name = "/aws/cdc/${var.name_prefix}/${var.pipeline}/channel"
+
+  # channel: a Kinesis channel writes a streaming table it creates (records need a top-level
+  # timestamp to partition on). firehose: a Lambda reshapes each record and Data Firehose writes a
+  # table this module creates.
+  use_channel  = var.enabled && var.delivery_method == "channel"
+  use_firehose = var.enabled && var.delivery_method == "firehose"
+
+  # Per pipeline and method, so switching never creates a name that still exists
+  log_group_name = "/aws/cdc/${var.name_prefix}/${var.pipeline}/${var.delivery_method}"
 
   data_tags = merge(var.tags, var.data_tags)
 

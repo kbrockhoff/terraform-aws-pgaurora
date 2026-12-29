@@ -19,5 +19,12 @@ resource "aws_dms_replication_task" "this" {
 
   # The task is deleted before the slot clean-up runs on destroy, and starts only once the delivery
   # channel exists: channels do not backfill records written before they are ACTIVE
-  depends_on = [terraform_data.slot_cleanup, module.delivery]
+  depends_on = [terraform_data.slot_cleanup, terraform_data.source_ready, module.delivery]
+}
+
+# Orders the producer after the root module's setup SQL and first rotation (var.source_ready)
+resource "terraform_data" "source_ready" {
+  count = var.enabled ? 1 : 0
+
+  input = var.source_ready
 }

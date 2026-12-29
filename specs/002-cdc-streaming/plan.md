@@ -330,15 +330,12 @@ The README ships each mode's `CREATE VIEW <namespace>.cdc_changes_v AS ...` for 
 
   | Group | Ingress | Egress |
   |---|---|---|
-  | `<prefix>-cdc-dms` | none | 5432 to the cluster SG, 443 to the endpoint SG (or `0.0.0.0/0` on 443 when endpoints are off) |
-  | `<prefix>-cdc-debezium` | none | 5432 to the cluster SG, 443 to the endpoint SG (or `0.0.0.0/0` on 443 when endpoints are off), the S3 prefix list on 443 |
-  | `<prefix>-cdc-endpoints` | 443 from the pipeline SG | none |
+  | `<prefix>-cdc-dms` | none | 5432 to the cluster SG, `0.0.0.0/0` on 443 |
+  | `<prefix>-cdc-debezium` | none | 5432 to the cluster SG, `0.0.0.0/0` on 443 |
   | Cluster SG | new ingress rule on 5432 from the pipeline SG, or from `cdc_config.external_sources` in `external` mode | |
 
-- Interface endpoints (`create_vpc_endpoints`, default true), with private DNS:
-  - `dms`: `secretsmanager` and `kinesis-streams`
-  - `debezium`: `secretsmanager`, `kinesis-streams`, `logs`, `ecr.api` and `ecr.dkr`, plus an S3 gateway
-    endpoint for ECR layers
+- No VPC endpoints (changed 2026-12-28, see Implementation Notes): the pipelines and the rotation function
+  run in the subnets tagged `nonroutable` and use the VPC's own endpoints or NAT.
 - The Kinesis channel is service-side and needs no VPC configuration.
 
 ### Security
@@ -485,7 +482,8 @@ specs/002-cdc-streaming/
 ├── modules/
 │   ├── cdc-kinesis-delivery/    # new, internal: stream, Glue registry/schema, channel, namespace, DLQ, resource policy
 │   ├── cdc-dms/                 # new: replication instance/subnet group/endpoints/task, SG, endpoints, IAM, alarms, slot drop
-│   │   └── schemas/dms-raw.json
+│   │   ├── functions/dms_transform.py
+│   │   └── schemas/dms-raw-table.json
 │   ├── cdc-debezium/            # new: ECS cluster/task/service, ECR cache rule + template, scheduler, SG, endpoints, IAM, alarms, slot drop
 │   │   └── schemas/debezium-raw.json
 │   ├── deployer/                # + CDC policies
@@ -596,6 +594,38 @@ values. `examples/complete` uses mode `external`, so `TestTerraformCdcNone` plan
 **Fixes outside CDC found by the real-provider tests.** The provisioned Aurora price lookup filtered on
 `usagetype`, which AWS abbreviates (`db.r7g.xlarge` is billed as `InstanceUsage:db.r7g.xl`), so every
 `xlarge` class failed the plan. It now filters on `instanceType` and `storage`, validated in 35 regions.
+
+**Sandbox apply findings and network change (2026-12-28).** The first sandbox applies of `examples/cdc-dms`
+and `examples/cdc-debezium` failed on three problems:
+- Security group rule descriptions cannot contain an apostrophe (`pgaurora-dwqa`).
+- The channel role lacked `s3tables:TagResource`, `CreateNamespace`,
+  `PutTableRecordExpirationConfiguration` and DLQ `s3:ListBucket`, which the AWS data delivery IAM page
+  lists. The channel failed with "Unable to access the S3 table bucket" (`pgaurora-hjfg`).
+- Interface endpoints with private DNS conflicted with the VPC's own Secrets Manager endpoint and with each
+  other (`pgaurora-bmig`).
+
+On that last point the decision is that the module creates no VPC endpoints at all, and no S3 gateway
+endpoint. The clients it runs (the rotation function, the DMS replication instance and the Debezium tasks)
+are placed in the VPC's subnets tagged `nonroutable`, or in `network_config.client_subnet_ids`. They reach
+AWS APIs through the VPC's own endpoints or the public endpoints via NAT, with egress `0.0.0.0/0` on 443.
+The rotator's default Secrets Manager egress is now `0.0.0.0/0`, and its `vpc_cidr_block` input was removed.
+`cdc_config.create_vpc_endpoints`, the submodules' `network.create_vpc_endpoints` and
+`create_s3_gateway_endpoint`, the endpoint cost line and the deployer's VPC endpoint permissions were all
+removed. DMS always sets `KinesisEndpointOverride` to the regional hostname, which works both through private
+DNS and through NAT.
+
+**Seed password and DMS delivery (2026-12-28).** Two further sandbox findings, decided by the user:
+- The multi-user rotation logs in with the AWSCURRENT credentials first, so the seed must be valid on the
+  role. `terraform_data.password_seed` sets it as a SCRAM-SHA-256 verifier computed locally
+  (`templates/set-seed-password.sh`, python3), through the Data API, so the plaintext never reaches the
+  database or a log (`pgaurora-lej8`).
+- A Kinesis channel partitions only on a top-level date-time field, and DMS records keep their timestamp in
+  `metadata`. DMS now delivers through Data Firehose with a Lambda transform that adds `captured_at`, into
+  a table the module creates (`schemas/dms-raw-table.json`, hourly on `captured_at`; row images as JSON
+  text). Firehose reaches the table through the `s3tablescatalog` integration; with Lake Formation (the
+  default `cdc_config.dms.catalog_access`), the module grants the Firehose role on the table
+  (`pgaurora-2ty0`). Debezium keeps the channel. The DMS cost line prices Firehose Iceberg ingest instead
+  of channel processing.
 
 **Deferred items (beads).** Kafka-based `debezium` variant (`pgaurora-bn2n`), fallback F2 EFS offset store
 (`pgaurora-dvt0`, not needed per S3 offline), Aurora PostgreSQL to S3 Tables managed mode (`pgaurora-x9l7`).

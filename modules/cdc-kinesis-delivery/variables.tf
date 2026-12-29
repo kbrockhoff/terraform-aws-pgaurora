@@ -73,18 +73,70 @@ variable "table_name" {
   }
 }
 
-variable "schema_definition" {
-  description = "JSON Schema document the channel validates records against. Fields it does not declare are dropped."
+variable "delivery_method" {
+  description = "How records reach the table: channel (Kinesis channel to a streaming table) or firehose (Lambda transform and Data Firehose)"
   type        = string
+  default     = "channel"
+
+  validation {
+    condition     = contains(["channel", "firehose"], var.delivery_method)
+    error_message = "delivery_method must be channel or firehose."
+  }
+}
+
+variable "schema_definition" {
+  description = "channel only: JSON Schema document the channel validates records against. Fields it does not declare are dropped."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.delivery_method != "channel" || var.schema_definition != null
+    error_message = "schema_definition is required for the channel delivery method."
+  }
 }
 
 variable "partition_source_column" {
-  description = "Date-time column the table is partitioned on by hour (TIME_HOUR). Nested fields use dot notation."
+  description = "channel only: top-level date-time column the table is partitioned on by hour (TIME_HOUR). The channel rejects nested fields."
   type        = string
+  default     = null
 
   validation {
-    condition     = can(regex("^[a-zA-Z0-9._]{1,255}$", var.partition_source_column))
-    error_message = "partition_source_column must match ^[a-zA-Z0-9._]+$."
+    condition     = var.delivery_method != "channel" || can(regex("^[a-zA-Z0-9_]{1,255}$", var.partition_source_column))
+    error_message = "partition_source_column is required for the channel delivery method and must be a top-level field (^[a-zA-Z0-9_]+$)."
+  }
+}
+
+variable "firehose" {
+  description = <<-EOT
+    firehose only:
+    - table_metadata_json: S3 Tables CreateTable metadata ({"iceberg": {"schemaV2": ..., "partitionSpec": ...}}).
+      The module creates the table with it; Firehose writes rows whose JSON keys match its columns.
+    - transform_source_path: Python file with handler(event, context), the Firehose record transform that
+      turns each stream record into one such row.
+    - catalog_access: how the account's S3 Tables catalog integration controls access. lake_formation (the
+      default) grants the Firehose role on the table, which needs a deployer allowed to grant Lake Formation
+      permissions; iam relies on the role's IAM policy alone.
+  EOT
+  type = object({
+    table_metadata_json   = string
+    transform_source_path = string
+    catalog_access        = optional(string, "lake_formation")
+  })
+  default = null
+
+  validation {
+    condition     = var.delivery_method != "firehose" || var.firehose != null
+    error_message = "firehose is required for the firehose delivery method."
+  }
+
+  validation {
+    condition     = var.firehose == null || contains(["lake_formation", "iam"], try(var.firehose.catalog_access, ""))
+    error_message = "firehose.catalog_access must be lake_formation or iam."
+  }
+
+  validation {
+    condition     = var.firehose == null || can(jsondecode(var.firehose.table_metadata_json).iceberg)
+    error_message = "firehose.table_metadata_json must be a JSON object with an iceberg key."
   }
 }
 

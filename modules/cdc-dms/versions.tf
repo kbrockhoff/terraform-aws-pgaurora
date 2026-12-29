@@ -6,6 +6,11 @@ terraform {
       source  = "hashicorp/aws"
       version = ">= 6.50"
     }
+    archive = {
+      source = "hashicorp/archive"
+      # Packages the Firehose record transform of the dms CDC mode
+      version = ">= 2.4"
+    }
     awscc = {
       source  = "hashicorp/awscc"
       version = ">= 1.112"

@@ -38,6 +38,8 @@ locals {
   cdc_table_bucket_arns = length(var.cdc_table_bucket_arns) > 0 ? var.cdc_table_bucket_arns : [
     "arn:${var.partition}:s3tables:${var.region}:${var.account_id}:bucket/*"
   ]
+  # Bucket names, for the bucket's federated catalog in the Glue Data Catalog (s3tablescatalog/<bucket>)
+  cdc_table_bucket_names = [for a in local.cdc_table_bucket_arns : element(split("/", a), 1)]
 
   # Managed policies DMS needs on its account-level service roles
   dms_service_role_policy_arns = [

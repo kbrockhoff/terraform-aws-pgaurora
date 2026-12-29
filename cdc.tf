@@ -56,9 +56,8 @@ locals {
   }
 
   cdc_network = {
-    vpc_id               = local.vpc_id
-    subnet_ids           = local.subnet_ids
-    create_vpc_endpoints = var.cdc_config.create_vpc_endpoints
+    vpc_id     = local.vpc_id
+    subnet_ids = local.client_subnet_ids
   }
 
   cdc_delivery = {
@@ -69,6 +68,17 @@ locals {
     subscriber_principal_arns = var.cdc_config.subscriber_principal_arns
     remove_table_on_destroy   = var.cdc_config.remove_tables_on_destroy
   }
+
+  # Only the producers wait on this: the setup SQL, the first rotation of the replication secret and
+  # the cluster ingress rule for the pipeline (DMS will not start a task whose last connection test
+  # failed). A module-level depends_on would defer every data source in the submodules whenever
+  # setup or rotation has a pending change, and plan their roles and the delivery channel as changed
+  # or replaced (pgaurora-s85r).
+  cdc_source_ready = join(",", concat(
+    terraform_data.setup[*].id,
+    [for k, r in aws_secretsmanager_secret_rotation.password_user : r.id if k == local.cdc_username],
+    aws_vpc_security_group_ingress_rule.cdc_from_pipeline[*].id,
+  ))
 
   cdc_alarms = {
     enabled       = local.cdc_alarms_enabled
@@ -98,7 +108,7 @@ module "cdc_dms" {
 
   table_bucket_arn = var.cdc_config.table_bucket_arn
   tables           = local.cdc_tables
-  delivery         = local.cdc_delivery
+  delivery         = merge(local.cdc_delivery, { catalog_access = var.cdc_config.dms.catalog_access })
 
   replication = {
     instance_class           = local.cdc_dms_instance_class
@@ -111,7 +121,7 @@ module "cdc_dms" {
   log_retention_days = local.effective_log_retention_days
 
   # The heartbeat schema and the replication grant must exist before the task starts
-  depends_on = [terraform_data.setup, aws_secretsmanager_secret_rotation.password_user]
+  source_ready = local.cdc_source_ready
 }
 
 module "cdc_debezium" {
@@ -153,11 +163,16 @@ module "cdc_debezium" {
   log_retention_days = local.effective_log_retention_days
 
   # The publication, the offsets schema and the first rotated credential must exist first
-  depends_on = [terraform_data.setup, aws_secretsmanager_secret_rotation.password_user]
+  source_ready = local.cdc_source_ready
 }
 
 locals {
-  cdc_pipeline_security_group_id = try(one(concat(module.cdc_dms[*].security_group_id, module.cdc_debezium[*].security_group_id)), "")
+  # Indexed, not splatted: a splat depends on every submodule output, which would make the cluster ingress
+  # rule (and through cdc_source_ready the producers) wait on the producers themselves
+  cdc_pipeline_security_group_id = (
+    local.cdc_pipeline == "dms" ? module.cdc_dms[0].security_group_id :
+    local.cdc_pipeline == "debezium" ? module.cdc_debezium[0].security_group_id : ""
+  )
   # Pipeline outputs from whichever submodule is active; null otherwise
   cdc_pipeline_outputs = {
     for k in ["stream_arn", "stream_name", "namespace", "table_name", "dlq_bucket_name", "log_group_name", "pipeline_id"] :

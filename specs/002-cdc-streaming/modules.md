@@ -46,10 +46,10 @@ separate resource in the root that references the submodule output.
 | `data_freshness_seconds` | number | `300` | 300–900 |
 | `stream_retention_hours` | number | env default (24 / 168) | 24–8760 |
 | `subscriber_principal_arns` | list(string) | `[]` | IAM ARNs |
-| `create_vpc_endpoints` | bool | `true` | |
 | `remove_tables_on_destroy` | bool | `false` | |
 | `alarms_enabled` | bool | env default (on for Production and MissionCritical) | |
 | `dms.instance_class` | string | env and size default | `^dms\.` |
+| `dms.catalog_access` | string | `"lake_formation"` | `lake_formation` or `iam` (Firehose access to the table) |
 | `dms.multi_az` | bool | env default | |
 | `dms.create_dms_service_roles` | bool | `true` | |
 | `debezium.image_tag` | string | module-pinned | |
@@ -87,8 +87,10 @@ Not documented as a public interface. It is called only by the two pipeline subm
 | `table_bucket_arn` | string | |
 | `namespace`, `table_name` | string | |
 | `create_namespace` | bool | default true. False if the namespace already exists. |
-| `schema_definition` | string | Glue JSON Schema document |
-| `partition_source_column` | string | the date-time column for `TIME_HOUR` |
+| `delivery_method` | string | `channel` (default, Debezium) or `firehose` (DMS) |
+| `schema_definition` | string | channel: Glue JSON Schema document |
+| `partition_source_column` | string | channel: the top-level date-time column for `TIME_HOUR` |
+| `firehose` | object: `table_metadata_json`, `transform_source_path`, `catalog_access` | firehose: the table to create, the Lambda transform, and Lake Formation or IAM access |
 | `data_freshness_seconds` | number | |
 | `stream_retention_hours` | number | |
 | `subscriber_principal_arns` | list(string) | |
@@ -99,12 +101,14 @@ Not documented as a public interface. It is called only by the two pipeline subm
 | Output | |
 |---|---|
 | `stream_arn`, `stream_name` | |
-| `channel_arn`, `channel_name` | |
+| `delivery_method` | |
+| `channel_arn`, `channel_name` | channel method |
+| `firehose_arn`, `transform_function_name` | firehose method |
 | `namespace`, `table_name` | |
 | `dlq_bucket_name`, `dlq_bucket_arn` | |
 | `schema_arn` | |
-| `log_group_name` | channel log group |
-| `alarm_metric_dimensions` | `{ ChannelName, StreamName }` |
+| `log_group_name` | delivery log group (`.../<pipeline>/<method>`) |
+| `alarm_metric_dimensions` | `{ namespace, dimensions }`: AWS/Kinesis per channel, or AWS/Firehose per delivery stream |
 
 Resources:
 
@@ -115,8 +119,11 @@ Resources:
 - `aws_s3_bucket` (DLQ) with encryption, versioning, lifecycle, public access block and policy
 - `aws_iam_role` (channel) and policy
 - `aws_cloudwatch_log_group`
-- `awscc_kinesis_channel`
-- `terraform_data`, for table removal on destroy
+- `awscc_kinesis_channel` (channel method)
+- firehose method: `aws_lambda_function` (transform, from `archive_file`) with its role and log group,
+  `aws_kinesis_firehose_delivery_stream` (Iceberg destination) with its role and log stream,
+  `aws_lakeformation_permissions` on the table and namespace
+- `terraform_data`, for namespace (and Firehose table) creation and table removal on destroy
 
 ## 3. `modules/cdc-dms` (public)
 
@@ -124,11 +131,11 @@ Resources:
 |---|---|---|---|
 | common inputs | | | |
 | `source` | object: `cluster_identifier`, `writer_endpoint`, `port`, `database_name`, `cluster_security_group_id`, `secret_arn`, `publication_name`, `cluster_arn` | required | For standalone use, `secret_arn` must hold `username` and `password` keys for a user with `rds_replication`. |
-| `network` | object: `vpc_id`, `subnet_ids`, `create_vpc_endpoints` | required | |
+| `network` | object: `vpc_id`, `subnet_ids` | required | client subnets (`nonroutable`) with a route to AWS APIs |
 | `kms_key_arn` | string | required | |
 | `table_bucket_arn` | string | required | |
 | `tables` | same shape as root `cdc_config.tables` | `{}` | used for DMS selection rules |
-| `delivery` | object: `namespace`, `table_name`, `data_freshness_seconds`, `stream_retention_hours`, `subscriber_principal_arns`, `remove_table_on_destroy` | env defaults | |
+| `delivery` | object: `namespace`, `table_name`, `data_freshness_seconds`, `stream_retention_hours`, `subscriber_principal_arns`, `remove_table_on_destroy`, `catalog_access` | env defaults | DMS delivers through Firehose (2026-12-28) |
 | `replication` | object: `instance_class`, `multi_az`, `allocated_storage`, `engine_version`, `initial_snapshot`, `before_image_columns` (`pk-only`/`all`), `create_dms_service_roles` | env defaults | |
 | `alarms` | object: `enabled`, `sns_topic_arn`, `latency_threshold_seconds` | env defaults | |
 | `cluster_ingress` | bool | `false` | standalone only: adds the 5432 rule on the cluster SG itself |
@@ -145,7 +152,8 @@ Testing:
 - plan-only, every environment type
 - standalone with `cluster_ingress = true`
 - `initial_snapshot = false` sets `migration_type = "cdc"`
-- `create_vpc_endpoints = false` plans no endpoints and egress 443 to `0.0.0.0/0`
+- egress 443 to `0.0.0.0/0` (the module creates no VPC endpoints, 2026-12-28)
+- delivery through Firehose with the transform, no channel
 
 ## 4. `modules/cdc-debezium` (public)
 
@@ -186,8 +194,9 @@ Testing:
 The exact action list is generated with the `generate-deployer-module` skill and the deppolicy MCP
 server during implementation.
 
-**`modules/cost-estimation`** new inputs: `cdc_mode`, `cdc_expected_change_gb_per_day` (default 1),
-`cdc_create_vpc_endpoints`.
+**`modules/cost-estimation`** new inputs: `cdc_mode`, `cdc_expected_change_gb_per_day` (default 1).
+The endpoint line was dropped when the module stopped creating VPC endpoints, and DMS prices Firehose
+Iceberg ingest (`firehose_iceberg_ingest_gb`) instead of channel processing (2026-12-28).
 
 | Line item | Pricing filters (service, usage) |
 |---|---|

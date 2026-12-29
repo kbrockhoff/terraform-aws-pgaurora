@@ -13,17 +13,11 @@ provider "awscc" {
   region = "us-east-1"
 }
 
-# The subnets below are not real, so neither is their VPC
+# The subnets are not real, so the nonroutable subnet lookup in their VPC finds nothing; the
+# clients reuse the fake IDs so the per-subnet overrides below cover them too
 override_data {
-  target = data.aws_vpc.database
-  values = {
-    id         = "vpc-1"
-    cidr_block = "10.0.0.0/16"
-    cidr_block_associations = [
-      { association_id = "vpc-cidr-assoc-1", cidr_block = "10.0.0.0/16", state = "associated" },
-      { association_id = "vpc-cidr-assoc-2", cidr_block = "100.64.0.0/16", state = "associated" },
-    ]
-  }
+  target = data.aws_subnets.client
+  values = { ids = ["subnet-a", "subnet-b", "subnet-c"] }
 }
 
 # Made-up database subnets in three Availability Zones (these four overrides), so tests do not

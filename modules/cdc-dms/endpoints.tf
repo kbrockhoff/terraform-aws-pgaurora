@@ -35,14 +35,14 @@ resource "aws_dms_endpoint" "source" {
 }
 
 resource "aws_dms_endpoint" "target" {
+  #checkov:skip=CKV_AWS_296:A Kinesis endpoint holds no credentials, so DMS stores no KMS key for it (setting one replaces the endpoint on every plan); the stream is encrypted with the module key
   count = var.enabled ? 1 : 0
 
   endpoint_id   = "${local.base_name}-target"
-  kms_key_arn   = var.kms_key_arn
   endpoint_type = "target"
   engine_name   = "kinesis"
 
-  extra_connection_attributes = var.network.create_vpc_endpoints ? local.kinesis_endpoint_override : null
+  extra_connection_attributes = local.kinesis_endpoint_override
 
   kinesis_settings {
     stream_arn                     = module.delivery.stream_arn

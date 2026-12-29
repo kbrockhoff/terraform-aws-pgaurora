@@ -34,17 +34,44 @@ resource "aws_secretsmanager_secret" "password_user" {
 
 # Generated locally and never stored in state or plan output. hashicorp/random is used instead of
 # the Secrets Manager ephemeral generator so the module can be tested with mock providers, which do
-# not support ephemeral resources. The characters :/@"'\ are excluded, as for the rotated passwords.
+# not support ephemeral resources. Like the rotated passwords it is 32 letters and digits (about 190
+# bits): DMS cannot read a secret whose password holds some punctuation, and it does not say which.
 ephemeral "random_password" "seed" {
   for_each = local.enabled_password_users
 
-  length           = 32
-  special          = true
-  override_special = "!#$%&*()-_=+[]{}<>?"
+  length  = 32
+  special = false
 }
 
-# The seed password is never valid: the role is created without a password, and the first
-# rotation (immediately after creation) sets the real password on <name>_clone
+# The seed password is set on the role in the same run, as a SCRAM-SHA-256 verifier computed
+# locally (python3), because the multi-user rotation function logs in with the AWSCURRENT
+# credentials before it rotates them. The first rotation, right after creation, then moves the
+# secret to <name>_clone. If the seed secret write fails after the role was set, taint
+# terraform_data.password_seed so both are written again with one new password.
+resource "terraform_data" "password_seed" {
+  for_each = local.enabled_password_users
+
+  triggers_replace = [
+    aws_rds_cluster.main[0].cluster_resource_id,
+    aws_secretsmanager_secret.password_user[each.key].id,
+  ]
+
+  provisioner "local-exec" {
+    command = "sh '${path.module}/templates/set-seed-password.sh'"
+    environment = {
+      CLUSTER_ARN   = aws_rds_cluster.main[0].arn
+      SECRET_ARN    = aws_rds_cluster.main[0].master_user_secret[0].secret_arn
+      DATABASE      = local.setup_database
+      REGION        = local.region
+      ROLE_NAME     = each.key
+      SEED_PASSWORD = ephemeral.random_password.seed[each.key].result
+    }
+  }
+
+  # The role exists once the setup SQL has run
+  depends_on = [terraform_data.setup]
+}
+
 resource "aws_secretsmanager_secret_version" "password_user_seed" {
   for_each = local.enabled_password_users
 
@@ -58,34 +85,33 @@ resource "aws_secretsmanager_secret_version" "password_user_seed" {
     password  = ephemeral.random_password.seed[each.key].result
     masterarn = aws_rds_cluster.main[0].master_user_secret[0].secret_arn
   })
-  secret_string_wo_version = 1
+  # 2: v0.1.0 wrote a seed that was never set on the role; this rewrites it in the same run as
+  # terraform_data.password_seed, so the secret and the role agree
+  secret_string_wo_version = 2
 
   lifecycle {
-    # The write-only payload is not diffed, so a replaced cluster (new endpoint and master secret)
-    # needs a new seed version
-    replace_triggered_by = [aws_rds_cluster.main[0].cluster_resource_id]
+    # The write-only payload is not diffed, so a new seed on the role (including a replaced cluster,
+    # with a new endpoint and master secret) needs a new seed version with the same password
+    replace_triggered_by = [terraform_data.password_seed[each.key]]
   }
+
+  depends_on = [terraform_data.password_seed]
 }
 
 module "password_rotator" {
   source = "./modules/password-rotator"
 
-  enabled                   = var.enabled && local.has_password_users
-  name_prefix               = local.name_prefix
-  subnet_ids                = local.subnet_ids
-  vpc_id                    = local.vpc_id
-  vpc_cidr_block            = var.enabled ? data.aws_vpc.database[0].cidr_block : ""
-  cluster_security_group_id = var.enabled ? aws_security_group.cluster[0].id : ""
-  db_port                   = local.db_port
-  master_secret_arn         = var.enabled ? aws_rds_cluster.main[0].master_user_secret[0].secret_arn : ""
-  kms_key_arn               = local.kms_key_id
-  # Every IPv4 CIDR of the VPC: an interface endpoint can sit in subnets of a secondary CIDR
-  secretsmanager_egress_cidr_blocks = coalesce(
-    var.users_config.secretsmanager_egress_cidr_blocks,
-    var.enabled ? sort([for a in data.aws_vpc.database[0].cidr_block_associations : a.cidr_block]) : [],
-  )
-  log_retention_days = local.effective_log_retention_days
-  tags               = local.common_tags
+  enabled                           = var.enabled && local.has_password_users
+  name_prefix                       = local.name_prefix
+  subnet_ids                        = local.client_subnet_ids
+  vpc_id                            = local.vpc_id
+  cluster_security_group_id         = var.enabled ? aws_security_group.cluster[0].id : ""
+  db_port                           = local.db_port
+  master_secret_arn                 = var.enabled ? aws_rds_cluster.main[0].master_user_secret[0].secret_arn : ""
+  kms_key_arn                       = local.kms_key_id
+  secretsmanager_egress_cidr_blocks = var.users_config.secretsmanager_egress_cidr_blocks
+  log_retention_days                = local.effective_log_retention_days
+  tags                              = local.common_tags
 }
 
 resource "aws_vpc_security_group_ingress_rule" "from_password_rotator" {
@@ -99,6 +125,13 @@ resource "aws_vpc_security_group_ingress_rule" "from_password_rotator" {
   referenced_security_group_id = module.password_rotator.security_group_id
 
   tags = local.common_tags
+
+  lifecycle {
+    precondition {
+      condition     = length(local.client_subnet_ids) > 0
+      error_message = "No subnets tagged ${var.networktags_name} = \"nonroutable\" in ${local.vpc_id} for the rotation function or CDC pipeline. Tag them or set network_config.client_subnet_ids."
+    }
+  }
 }
 
 resource "aws_secretsmanager_secret_rotation" "password_user" {

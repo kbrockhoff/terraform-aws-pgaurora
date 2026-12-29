@@ -4,8 +4,9 @@
 # the main, database, network and iam policies.
 # ----
 
-# ---- cdc-common: Kinesis stream and channel, schema registry, S3 Tables, dead-letter bucket,
-# VPC endpoints and CDC log groups. Each mode policy carries its own channel role. ----
+# ---- cdc-common: Kinesis stream and channel, schema registry, S3 Tables, dead-letter bucket and
+# CDC log groups. Each mode policy carries its own delivery roles (Debezium: channel; DMS: Firehose
+# and its record transform). ----
 
 data "aws_iam_policy_document" "cdc_common" {
   #checkov:skip=CKV_AWS_356:Cloud Control, kinesis:DescribeLimits and ec2:Describe* have no resource-level support
@@ -22,9 +23,6 @@ data "aws_iam_policy_document" "cdc_common" {
       "cloudformation:GetResource",
       "cloudformation:GetResourceRequestStatus",
       "cloudformation:UpdateResource",
-      "ec2:DescribePrefixLists",
-      "ec2:DescribeVpcEndpointServiceConfigurations",
-      "ec2:DescribeVpcEndpoints",
       "kinesis:DescribeLimits",
     ]
     resources = ["*"]
@@ -98,16 +96,21 @@ data "aws_iam_policy_document" "cdc_common" {
     ]])
   }
 
-  # Namespace setup and the optional table removal on destroy (table-lifecycle.sh)
+  # Namespace setup, the Firehose table (DMS) and the optional table removal on destroy
+  # (table-lifecycle.sh). CreateTable with metadata and encryption needs PutTableData and
+  # PutTableEncryption.
   statement {
     sid    = "S3TablesNamespace"
     effect = "Allow"
     actions = [
       "s3tables:CreateNamespace",
+      "s3tables:CreateTable",
       "s3tables:DeleteNamespace",
       "s3tables:DeleteTable",
       "s3tables:GetNamespace",
       "s3tables:GetTable",
+      "s3tables:PutTableData",
+      "s3tables:PutTableEncryption",
     ]
     resources = flatten([for b in local.cdc_table_bucket_arns : [b, "${b}/table/*"]])
   }
@@ -155,66 +158,19 @@ data "aws_iam_policy_document" "cdc_common" {
     resources = [for n in local.cdc_base_names : "arn:${var.partition}:s3:::${n}-dlq-*/*"]
   }
 
-  # Interface and gateway endpoints carry Name tags <prefix>-cdc-<mode>-<service>
-  statement {
-    sid       = "Ec2CreateVpcEndpointInVpc"
-    effect    = "Allow"
-    actions   = ["ec2:CreateVpcEndpoint"]
-    resources = ["${local.ec2_arn}:vpc/*", "${local.ec2_arn}:subnet/*", "${local.ec2_arn}:security-group/*", "${local.ec2_arn}:route-table/*"]
-  }
-
-  statement {
-    sid       = "Ec2CreateVpcEndpoint"
-    effect    = "Allow"
-    actions   = ["ec2:CreateVpcEndpoint"]
-    resources = ["${local.ec2_arn}:vpc-endpoint/*"]
-    condition {
-      test     = "StringLike"
-      variable = "aws:RequestTag/Name"
-      values   = [for n in local.cdc_base_names : "${n}-*"]
-    }
-  }
-
-  statement {
-    sid       = "Ec2ManageVpcEndpoint"
-    effect    = "Allow"
-    actions   = ["ec2:CreateTags", "ec2:DeleteTags", "ec2:DeleteVpcEndpoints", "ec2:ModifyVpcEndpoint"]
-    resources = ["${local.ec2_arn}:vpc-endpoint/*"]
-    condition {
-      test     = "StringLike"
-      variable = "aws:ResourceTag/Name"
-      values   = [for n in local.cdc_base_names : "${n}-*"]
-    }
-  }
-
-  statement {
-    sid       = "Ec2ModifyVpcEndpointTargets"
-    effect    = "Allow"
-    actions   = ["ec2:ModifyVpcEndpoint"]
-    resources = ["${local.ec2_arn}:subnet/*", "${local.ec2_arn}:security-group/*", "${local.ec2_arn}:route-table/*"]
-  }
-
-  statement {
-    sid       = "Ec2TagVpcEndpointOnCreate"
-    effect    = "Allow"
-    actions   = ["ec2:CreateTags"]
-    resources = ["${local.ec2_arn}:vpc-endpoint/*"]
-    condition {
-      test     = "StringEquals"
-      variable = "ec2:CreateAction"
-      values   = ["CreateVpcEndpoint"]
-    }
-  }
-
-  # /aws/cdc/<prefix>/<pipeline>/channel and /aws/cdc/<prefix>/debezium
+  # /aws/cdc/<prefix>/<pipeline>/<channel|firehose|transform> and /aws/cdc/<prefix>/debezium, plus
+  # the Firehose delivery log stream
   statement {
     sid    = "CdcLogGroups"
     effect = "Allow"
     actions = [
       "logs:AssociateKmsKey",
       "logs:CreateLogGroup",
+      "logs:CreateLogStream",
       "logs:DeleteLogGroup",
+      "logs:DeleteLogStream",
       "logs:DeleteRetentionPolicy",
+      "logs:DescribeLogStreams",
       "logs:DisassociateKmsKey",
       "logs:ListTagsForResource",
       "logs:PutRetentionPolicy",
@@ -226,7 +182,7 @@ data "aws_iam_policy_document" "cdc_common" {
     ]
   }
 
-  # Kinesis, S3 and ECR encrypt with the module key through the caller's grants
+  # Kinesis, S3, S3 Tables and ECR encrypt with the module key through the caller's grants
   statement {
     sid    = "KmsUseThroughCdcServices"
     effect = "Allow"
@@ -246,16 +202,17 @@ data "aws_iam_policy_document" "cdc_common" {
         "ecr.${var.region}.amazonaws.com",
         "kinesis.${var.region}.amazonaws.com",
         "s3.${var.region}.amazonaws.com",
+        "s3tables.${var.region}.amazonaws.com",
       ]
     }
   }
 }
 
 # ---- cdc-dms: replication instance, task, endpoints, certificate, subnet group, event
-# subscriptions and their roles ----
+# subscriptions, the Firehose delivery with its record transform, and their roles ----
 
 data "aws_iam_policy_document" "cdc_dms" {
-  #checkov:skip=CKV_AWS_356:dms:Describe* has no resource-level support
+  #checkov:skip=CKV_AWS_356:dms:Describe* and the Lake Formation grant actions have no resource-level support
   #checkov:skip=CKV_AWS_111:DMS instance, task, endpoint and certificate ARNs carry generated IDs, so writes are scoped to the account and region
   count = local.cdc_dms ? 1 : 0
 
@@ -270,8 +227,66 @@ data "aws_iam_policy_document" "cdc_dms" {
       "dms:DescribeReplicationInstances",
       "dms:DescribeReplicationSubnetGroups",
       "dms:DescribeReplicationTasks",
+      "lakeformation:GetDataLakeSettings",
+      "lakeformation:GrantPermissions",
+      "lakeformation:ListPermissions",
+      "lakeformation:RevokePermissions",
     ]
     resources = ["*"]
+  }
+
+  # Lake Formation reads the raw table's catalog entries when granting the Firehose role on them
+  statement {
+    sid    = "GlueS3TablesCatalog"
+    effect = "Allow"
+    actions = [
+      "glue:GetCatalog",
+      "glue:GetDatabase",
+      "glue:GetTable",
+    ]
+    resources = concat(
+      ["${local.glue_arn}:catalog", "${local.glue_arn}:catalog/s3tablescatalog"],
+      flatten([for b in local.cdc_table_bucket_names : [
+        "${local.glue_arn}:catalog/s3tablescatalog/${b}",
+        "${local.glue_arn}:database/s3tablescatalog/${b}/*",
+        "${local.glue_arn}:table/s3tablescatalog/${b}/*/*",
+      ]]),
+    )
+  }
+
+  statement {
+    sid    = "Firehose"
+    effect = "Allow"
+    actions = [
+      "firehose:CreateDeliveryStream",
+      "firehose:DeleteDeliveryStream",
+      "firehose:DescribeDeliveryStream",
+      "firehose:ListTagsForDeliveryStream",
+      "firehose:TagDeliveryStream",
+      "firehose:UntagDeliveryStream",
+      "firehose:UpdateDestination",
+    ]
+    resources = ["arn:${var.partition}:firehose:${var.region}:${var.account_id}:deliverystream/${local.cdc_dms_name}"]
+  }
+
+  statement {
+    sid    = "LambdaTransform"
+    effect = "Allow"
+    actions = [
+      "lambda:CreateFunction",
+      "lambda:DeleteFunction",
+      "lambda:GetFunction",
+      "lambda:GetFunctionCodeSigningConfig",
+      "lambda:GetFunctionConfiguration",
+      "lambda:GetRuntimeManagementConfig",
+      "lambda:ListTags",
+      "lambda:ListVersionsByFunction",
+      "lambda:TagResource",
+      "lambda:UntagResource",
+      "lambda:UpdateFunctionCode",
+      "lambda:UpdateFunctionConfiguration",
+    ]
+    resources = ["arn:${var.partition}:lambda:${var.region}:${var.account_id}:function:${local.cdc_dms_name}-transform"]
   }
 
   # Instance, task, endpoint and certificate ARNs carry IDs DMS generates
@@ -347,9 +362,10 @@ data "aws_iam_policy_document" "cdc_dms" {
       "iam:UpdateAssumeRolePolicy",
     ]
     resources = [
-      "${local.iam_arn}:role/${local.cdc_dms_name}-channel",
+      "${local.iam_arn}:role/${local.cdc_dms_name}-firehose",
       "${local.iam_arn}:role/${local.cdc_dms_name}-kinesis",
       "${local.iam_arn}:role/${local.cdc_dms_name}-secrets",
+      "${local.iam_arn}:role/${local.cdc_dms_name}-transform",
       "${local.iam_arn}:role/dms-cloudwatch-logs-role",
       "${local.iam_arn}:role/dms-vpc-role",
     ]
@@ -389,16 +405,28 @@ data "aws_iam_policy_document" "cdc_dms" {
       values   = ["dms.amazonaws.com", "dms.${var.region}.amazonaws.com"]
     }
   }
-  # The Kinesis channel role (shared delivery submodule)
+  # The delivery roles of the shared delivery submodule
   statement {
-    sid       = "IamPassRoleToKinesis"
+    sid       = "IamPassRoleToFirehose"
     effect    = "Allow"
     actions   = ["iam:PassRole"]
-    resources = ["${local.iam_arn}:role/${local.cdc_dms_name}-channel"]
+    resources = ["${local.iam_arn}:role/${local.cdc_dms_name}-firehose"]
     condition {
       test     = "StringEquals"
       variable = "iam:PassedToService"
-      values   = ["kinesis.amazonaws.com"]
+      values   = ["firehose.amazonaws.com"]
+    }
+  }
+
+  statement {
+    sid       = "IamPassRoleToLambda"
+    effect    = "Allow"
+    actions   = ["iam:PassRole"]
+    resources = ["${local.iam_arn}:role/${local.cdc_dms_name}-transform"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["lambda.amazonaws.com"]
     }
   }
 }
@@ -523,10 +551,23 @@ data "aws_iam_policy_document" "cdc_debezium" {
     ]
     resources = [
       "${local.iam_arn}:role/${local.cdc_dbz_name}-channel",
+      "${local.iam_arn}:role/${local.cdc_dbz_name}-ecr",
       "${local.iam_arn}:role/${local.cdc_dbz_name}-execution",
       "${local.iam_arn}:role/${local.cdc_dbz_name}-redeploy",
       "${local.iam_arn}:role/${local.cdc_dbz_name}-task",
     ]
+  }
+
+  statement {
+    sid       = "IamPassRoleToEcr"
+    effect    = "Allow"
+    actions   = ["iam:PassRole"]
+    resources = ["${local.iam_arn}:role/${local.cdc_dbz_name}-ecr"]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ecr.amazonaws.com"]
+    }
   }
 
   statement {

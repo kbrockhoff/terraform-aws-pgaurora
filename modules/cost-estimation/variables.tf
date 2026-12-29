@@ -282,6 +282,17 @@ variable "kinesis_channel_processed_gb" {
   }
 }
 
+variable "firehose_iceberg_ingest_gb" {
+  description = "GB per month Data Firehose reads from a Kinesis stream and delivers to Apache Iceberg tables"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.firehose_iceberg_ingest_gb >= 0
+    error_message = "firehose_iceberg_ingest_gb must be zero or positive."
+  }
+}
+
 variable "fargate_vcpu_hours" {
   description = "Fargate ARM64 vCPU-hours per month"
   type        = number
@@ -301,17 +312,6 @@ variable "fargate_memory_gb_hours" {
   validation {
     condition     = var.fargate_memory_gb_hours >= 0
     error_message = "fargate_memory_gb_hours must be zero or positive."
-  }
-}
-
-variable "vpc_endpoint_hours" {
-  description = "Interface VPC endpoint hours per month, counted per endpoint per Availability Zone"
-  type        = number
-  default     = 0
-
-  validation {
-    condition     = var.vpc_endpoint_hours >= 0
-    error_message = "vpc_endpoint_hours must be zero or positive."
   }
 }
 

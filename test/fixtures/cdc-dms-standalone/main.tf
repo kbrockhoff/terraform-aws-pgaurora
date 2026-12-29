@@ -1,6 +1,6 @@
 # Plan-only Terratest fixture: modules/cdc-dms called on its own, outside the root module.
 # The source cluster, KMS key and table bucket are placeholder ARNs in the caller's account, so this
-# configuration is planned, never applied. The network is real: the database subnets the examples use.
+# configuration is planned, never applied. The network is real: the VPC of the database subnets, with the pipeline in its nonroutable subnets.
 
 provider "aws" {}
 
@@ -20,6 +20,18 @@ data "aws_subnet" "database" {
   for_each = toset(data.aws_subnets.database.ids)
 
   id = each.value
+}
+
+data "aws_subnets" "nonroutable" {
+  filter {
+    name   = "vpc-id"
+    values = [local.vpc_id]
+  }
+
+  filter {
+    name   = "tag:NetworkTags"
+    values = ["nonroutable"]
+  }
 }
 
 locals {
@@ -42,7 +54,7 @@ module "cdc_dms" {
   }
   network = {
     vpc_id     = local.vpc_id
-    subnet_ids = data.aws_subnets.database.ids
+    subnet_ids = data.aws_subnets.nonroutable.ids
   }
   # The pipeline's security group is created, but no rule is added to the placeholder cluster group
   cluster_ingress = false

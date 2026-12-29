@@ -18,12 +18,14 @@ flowchart LR
     subgraph DBZMOD["modules/cdc-debezium"]
       ECS[ECS Fargate service<br/>Debezium Server, 1 task]
     end
-    VPCE[[Interface endpoints<br/>secretsmanager, kinesis-streams,<br/>logs, ecr.api, ecr.dkr + S3 gateway]]
+    VPCE[[The VPC's own endpoints or NAT<br/>(the module creates none)]]
   end
   subgraph DEL["modules/cdc-kinesis-delivery"]
     KDS[(Kinesis Data Stream<br/>on-demand, KMS)]
     GSR[Glue Schema Registry<br/>fixed JSON schema]
-    CH[Kinesis channel]
+    CH[Kinesis channel<br/>debezium]
+    LMB[Lambda transform<br/>adds captured_at]
+    FH[Data Firehose<br/>dms]
     DLQ[(DLQ S3 bucket)]
   end
   TB[(Consumer S3 table bucket<br/>namespace / cdc_raw)]
@@ -35,10 +37,14 @@ flowchart LR
   AUR -- pgoutput slot --> ECS
   DMS -- PutRecords --> KDS
   ECS -- PutRecords --> KDS
-  KDS --> CH
+  KDS -- debezium --> CH
   GSR -. validates .-> CH
   CH -- Parquet / Iceberg commits --> TB
   CH -- failed rows --> DLQ
+  KDS -- dms --> FH
+  FH -. invokes .-> LMB
+  FH -- Iceberg commits via s3tablescatalog --> TB
+  FH -- failed rows --> DLQ
   KDS -. read-only .-> SUB
   DMS -. secret .-> SM
   ECS -. secret at start .-> SM
@@ -59,9 +65,12 @@ deploys neither and adds an ingress rule for the consumer's tool.
    boundary.
 3. **Produce**: each change becomes one JSON record on the shared stream. The partition key is the row's
    primary key (keyless tables use a fixed key).
-4. **Validate and write**: the channel buffers for up to `data_freshness_seconds` (300 s), validates
-   against the Glue schema, writes Parquet (ZSTD), commits an Iceberg snapshot and partitions by
-   `TIME_HOUR` on the capture timestamp.
+4. **Validate and write**: for Debezium, the channel buffers for up to `data_freshness_seconds` (300 s),
+   validates against the Glue schema, writes Parquet (ZSTD), commits an Iceberg snapshot and partitions
+   by `TIME_HOUR` on the top-level capture timestamp. For DMS, whose timestamp is nested in `metadata`,
+   Data Firehose buffers for the same window, a Lambda transform adds a top-level `captured_at`, and
+   Firehose commits to the table the module created (partitioned by hour of `captured_at`) through the
+   S3 Tables catalog integration, granted by Lake Formation by default.
 5. **Query**: consumers query `<namespace>.cdc_raw` directly, or through `cdc_changes_v` (README), which
    presents common names and operation codes.
 
@@ -73,19 +82,19 @@ Expected end-to-end latency is the producer's time to publish (seconds), plus th
 Both are defined as Glue JSON Schema documents in each submodule's `schemas/` directory. Fields marked
 `†` depend on spikes S1 and S2.
 
-**`dms`** (`modules/cdc-dms/schemas/dms-raw.json`)
+**`dms`** (`modules/cdc-dms/schemas/dms-raw-table.json`, an S3 Tables CreateTable metadata document;
+Firehose delivery, see §2)
 
-| Column | JSON Schema | Iceberg | Required |
+| Column | Source | Iceberg | Required |
 |---|---|---|---|
-| `metadata` | object: `timestamp` (date-time), `record_type`, `operation`, `partition_key_type`, `schema_name`, `table_name`, `transaction_id`, `commit_timestamp`, `stream_position` † | struct | yes |
-| `data` | object, `additionalProperties` † | map | no |
-| `before_image` | object, `additionalProperties` † | map | no |
-| `capture_ts` † | string, date-time (partition source) | timestamptz | yes |
+| `captured_at` | `metadata.timestamp`, normalized to UTC by the Lambda transform (partition source, hour) | timestamptz | yes |
+| `metadata` | DMS metadata with DMS's own hyphenated keys: `timestamp`, `record-type`, `operation`, `partition-key-type`, `partition-key-value`, `schema-name`, `table-name`, `transaction-id`, `transaction-record-id`, `prev-transaction-id`, `prev-transaction-record-id`, `commit-timestamp`, `stream-position` | struct | yes |
+| `data` | row after the change | string (JSON) | no |
+| `before_image` | row before an update or delete | string (JSON) | no |
 
-† DMS emits hyphenated keys (`schema-name`). S2 decides between (a) the channel accepting hyphenated
-property names mapped to legal column names, (b) a DMS `rename` transformation, or (c) keeping hyphens if
-S3 Tables accepts them in struct fields. The top-level `capture_ts` comes from a DMS `add-column`
-transformation (`datetime('now')`) if the nested `metadata.timestamp` can't be the partition source.
+Spike S2 resolved: the channel can partition only on a top-level date-time field, and DMS has none, so
+DMS delivers through Data Firehose with a Lambda transform that adds `captured_at`. Row images are JSON
+text because DMS rows have no fixed shape.
 
 **`debezium`** (`modules/cdc-debezium/schemas/debezium-raw.json`)
 
@@ -106,15 +115,16 @@ rejects them, the unmatched field is dropped silently (spike S1).
 | Flow | From | To | Port | Path |
 |---|---|---|---|---|
 | Replication | pipeline SG | cluster SG | 5432 | in VPC |
-| Secrets | DMS instance / ECS agent | Secrets Manager | 443 | interface endpoint, or the consumer's NAT |
-| Produce | DMS / task | Kinesis | 443 | `kinesis-streams` interface endpoint. DMS sets `KinesisEndpointOverride` to the regional hostname. |
-| Image pull | ECS agent | ECR API/DKR, S3 layers | 443 | interface endpoints and S3 gateway |
-| Logs | task (awslogs) | CloudWatch Logs | 443 | `logs` endpoint |
+| Secrets | DMS instance / ECS agent | Secrets Manager | 443 | the VPC's endpoint, or the public endpoint via NAT |
+| Produce | DMS / task | Kinesis | 443 | the VPC's endpoint or NAT. DMS sets `KinesisEndpointOverride` to the regional hostname. |
+| Image pull | ECS agent | ECR API/DKR, S3 layers | 443 | the VPC's endpoints or NAT |
+| Logs | task (awslogs) | CloudWatch Logs | 443 | the VPC's endpoint or NAT |
 | Delivery | Kinesis channel | S3 Tables, Glue, DLQ | n/a | AWS service side |
 
-Pipeline SGs have no ingress rules. The endpoint SG admits 443 only from the pipeline SG. With
-`create_vpc_endpoints = false`, pipeline SG egress on 443 goes to `0.0.0.0/0`, so it reaches the
-consumer's NAT or existing endpoints.
+Pipeline SGs have no ingress rules. Their egress on 443 goes to `0.0.0.0/0`. The module creates no VPC
+endpoints (decision of 2026-12-28): the pipeline and the rotation function run in the VPC's subnets tagged
+`nonroutable` (or `network_config.client_subnet_ids`) and use the endpoints the VPC already has, through
+private DNS, or the public endpoints through NAT. The database subnets need no route out.
 
 ## 5. Failure Modes and Recovery
 

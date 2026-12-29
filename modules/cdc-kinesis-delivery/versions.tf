@@ -6,6 +6,11 @@ terraform {
       source  = "hashicorp/aws"
       version = ">= 6.50"
     }
+    archive = {
+      source = "hashicorp/archive"
+      # Packages the Firehose record transform
+      version = ">= 2.4"
+    }
     awscc = {
       source = "hashicorp/awscc"
       # Only for awscc_kinesis_channel, which hashicorp/aws does not offer

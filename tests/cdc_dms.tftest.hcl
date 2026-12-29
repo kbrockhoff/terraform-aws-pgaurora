@@ -43,6 +43,10 @@ run "development_defaults" {
     error_message = "Kinesis targets need BatchApplyEnabled = false"
   }
   assert {
+    condition     = jsondecode(aws_dms_replication_task.this[0].replication_task_settings).ErrorBehavior.FailOnNoTablesCaptured == false
+    error_message = "The task must start when the captured schemas have no tables yet"
+  }
+  assert {
     condition     = jsondecode(aws_dms_replication_task.this[0].replication_task_settings).BeforeImageSettings.FieldName == "before_image"
     error_message = "Before images land in before_image"
   }
@@ -63,8 +67,8 @@ run "development_defaults" {
     error_message = "Credentials come from the secret, never from configuration"
   }
   assert {
-    condition     = length(aws_vpc_endpoint.interface) == 2 && length(aws_vpc_security_group_egress_rule.to_aws_apis) == 0
-    error_message = "Secrets Manager and Kinesis endpoints are created by default"
+    condition     = length(aws_vpc_security_group_egress_rule.to_aws_apis) == 1 && aws_vpc_security_group_egress_rule.to_aws_apis[0].cidr_ipv4 == "0.0.0.0/0"
+    error_message = "The module creates no VPC endpoints; the instance reaches AWS APIs on 443 through the VPC's endpoints or NAT"
   }
   assert {
     condition     = length(aws_vpc_security_group_ingress_rule.cluster_from_pipeline) == 0
@@ -74,13 +78,20 @@ run "development_defaults" {
     condition     = length(aws_cloudwatch_metric_alarm.latency) == 0
     error_message = "Alarms are opt-in for Development"
   }
+  # DMS records keep their timestamp inside metadata, so delivery goes through Firehose and a transform
+  # (tests/cdc_delivery.tftest.hcl covers the Firehose resources)
+  assert {
+    condition     = module.delivery.delivery_method == "firehose" && module.delivery.channel_arn == ""
+    error_message = "DMS must deliver through Firehose, not a Kinesis channel"
+  }
+
   assert {
     condition     = length(jsondecode(aws_dms_replication_task.this[0].table_mappings).rules) == 3
     error_message = "One include rule for public plus excludes for the bookkeeping schemas"
   }
 }
 
-run "standalone_without_endpoints_or_snapshot" {
+run "standalone_without_snapshot" {
   command = plan
   module {
     source = "./modules/cdc-dms"
@@ -88,21 +99,12 @@ run "standalone_without_endpoints_or_snapshot" {
 
   variables {
     cluster_ingress = true
-    network = {
-      vpc_id               = "vpc-1"
-      subnet_ids           = ["subnet-a", "subnet-b"]
-      create_vpc_endpoints = false
-    }
-    replication = { initial_snapshot = false }
+    replication     = { initial_snapshot = false }
   }
 
   assert {
     condition     = aws_dms_replication_task.this[0].migration_type == "cdc"
     error_message = "initial_snapshot = false streams changes only"
-  }
-  assert {
-    condition     = length(aws_vpc_endpoint.interface) == 0 && length(aws_vpc_security_group_egress_rule.to_aws_apis) == 1
-    error_message = "Without endpoints, the pipeline reaches AWS APIs on 443 through the VPC's own path"
   }
   assert {
     condition     = length(aws_vpc_security_group_ingress_rule.cluster_from_pipeline) == 1

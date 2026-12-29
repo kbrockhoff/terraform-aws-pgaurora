@@ -31,9 +31,9 @@ exactly one product in every region.
 | `kinesis_ingest` | Kinesis on-demand GB ingested | `kinesis_ingest_gb` |
 | `kinesis_extended_retention` | Kinesis on-demand GB-month retained beyond 24 hours | `kinesis_extended_retention_gb_months` |
 | `kinesis_channel_processed` | Kinesis channel (On-demand Standard) GB processed to S3 Tables | `kinesis_channel_processed_gb` |
+| `firehose_iceberg_ingest` | Data Firehose GB from a Kinesis stream to Iceberg tables (first tier) | `firehose_iceberg_ingest_gb` |
 | `fargate_vcpu_hours` | Fargate ARM64 vCPU-hour | `fargate_vcpu_hours` |
 | `fargate_memory_gb_hours` | Fargate ARM64 GB-hour | `fargate_memory_gb_hours` |
-| `vpc_endpoint_hours` | Interface endpoint-hour, per endpoint per Availability Zone | `vpc_endpoint_hours` |
 | `s3tables_storage` | S3 Tables storage GB-month | `s3tables_storage_gb` |
 
 A lookup runs only when its quantity is above zero, so a component the parent does not use
@@ -111,6 +111,7 @@ No resources.
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources | `bool` | `true` | no |
 | <a name="input_fargate_memory_gb_hours"></a> [fargate\_memory\_gb\_hours](#input\_fargate\_memory\_gb\_hours) | Fargate ARM64 memory GB-hours per month | `number` | `0` | no |
 | <a name="input_fargate_vcpu_hours"></a> [fargate\_vcpu\_hours](#input\_fargate\_vcpu\_hours) | Fargate ARM64 vCPU-hours per month | `number` | `0` | no |
+| <a name="input_firehose_iceberg_ingest_gb"></a> [firehose\_iceberg\_ingest\_gb](#input\_firehose\_iceberg\_ingest\_gb) | GB per month Data Firehose reads from a Kinesis stream and delivers to Apache Iceberg tables | `number` | `0` | no |
 | <a name="input_kinesis_channel_processed_gb"></a> [kinesis\_channel\_processed\_gb](#input\_kinesis\_channel\_processed\_gb) | GB processed per month by a Kinesis channel delivering to S3 Tables | `number` | `0` | no |
 | <a name="input_kinesis_extended_retention_gb_months"></a> [kinesis\_extended\_retention\_gb\_months](#input\_kinesis\_extended\_retention\_gb\_months) | GB-months of on-demand stream data held beyond the included 24 hours (up to 7 days) | `number` | `0` | no |
 | <a name="input_kinesis_ingest_gb"></a> [kinesis\_ingest\_gb](#input\_kinesis\_ingest\_gb) | GB written to on-demand Kinesis streams per month | `number` | `0` | no |
@@ -122,7 +123,6 @@ No resources.
 | <a name="input_s3tables_storage_gb"></a> [s3tables\_storage\_gb](#input\_s3tables\_storage\_gb) | GB stored in S3 Tables | `number` | `0` | no |
 | <a name="input_secretsmanager_secret_count"></a> [secretsmanager\_secret\_count](#input\_secretsmanager\_secret\_count) | Number of Secrets Manager secrets | `number` | `0` | no |
 | <a name="input_sns_requests"></a> [sns\_requests](#input\_sns\_requests) | SNS publish requests per month | `number` | `0` | no |
-| <a name="input_vpc_endpoint_hours"></a> [vpc\_endpoint\_hours](#input\_vpc\_endpoint\_hours) | Interface VPC endpoint hours per month, counted per endpoint per Availability Zone | `number` | `0` | no |
 
 ## Outputs
 
