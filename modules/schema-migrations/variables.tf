@@ -82,7 +82,7 @@ variable "database" {
   }
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:rds-db:[a-z0-9-]+:[0-9]{12}:dbuser:[^/]+/${var.database.migrator_username}$", var.database.migrator_connect_arn))
+    condition     = !var.enabled || can(regex("^arn:aws[a-z-]*:rds-db:[a-z0-9-]+:[0-9]{12}:dbuser:[^/]+/${var.database.migrator_username}$", var.database.migrator_connect_arn))
     error_message = "database.migrator_connect_arn must be an rds-db:connect ARN ending in /<migrator_username> (use the cluster module's app_user_connect_arns output)."
   }
 
@@ -110,7 +110,7 @@ variable "network" {
   })
 
   validation {
-    condition     = length(var.network.subnet_ids) >= 1
+    condition     = !var.enabled || length(var.network.subnet_ids) >= 1
     error_message = "network.subnet_ids must list at least 1 subnet."
   }
 
@@ -136,7 +136,7 @@ variable "kms_key_arn" {
   type        = string
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:kms:", var.kms_key_arn))
+    condition     = !var.enabled || can(regex("^arn:aws[a-z-]*:kms:", var.kms_key_arn))
     error_message = "kms_key_arn must be a KMS key ARN."
   }
 }

@@ -6,10 +6,13 @@
 ARG ALPINE_IMAGE=alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 FROM ${ALPINE_IMAGE} AS flyway
+SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 ARG FLYWAY_VERSION=13.15.0
 ARG FLYWAY_SHA256=6c16eec30fcc9b1f9f18b215d25ef6f8f58e0d1c057eae40d7196933c7480992
 # Override only to fetch the same tarball from a mirror; the SHA-256 check still applies
 ARG FLYWAY_URL=https://github.com/flyway/flyway/releases/download/flyway-${FLYWAY_VERSION}/flyway-commandline-${FLYWAY_VERSION}.tar.gz
+# The base image is pinned by digest; Alpine drops superseded package versions, so pins would break builds
+# hadolint ignore=DL3018
 RUN apk add --no-cache curl \
  && curl -fsSL --retry 5 -o /tmp/flyway.tgz "${FLYWAY_URL}" \
  && echo "${FLYWAY_SHA256}  /tmp/flyway.tgz" | sha256sum -c - \
@@ -26,7 +29,9 @@ RUN curl -fsSL -o /tmp/rds-global-bundle.pem https://truststore.pki.rds.amazonaw
  && grep -q "BEGIN CERTIFICATE" /tmp/rds-global-bundle.pem
 
 FROM ${ALPINE_IMAGE}
-# bash: the flyway launcher is a bash script
+SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
+# bash: the flyway launcher is a bash script. Packages unpinned as above.
+# hadolint ignore=DL3018
 RUN apk add --no-cache \
       postgresql17-client \
       openjdk21-jre-headless \

@@ -24,7 +24,14 @@ passed=0
 failed=0
 failures=""
 
+# s3_sh <command>: run a shell command as root in the image with the S3 stub at /s3. On Linux the files
+# the runner writes belong to uid 10001, so the host user cannot change or remove them directly.
+s3_sh() {
+  $ENGINE run --rm -u 0 -v "$s3:/s3" --entrypoint /bin/sh "$IMAGE" -c "$1" 2>/dev/null
+}
+
 cleanup() {
+  [ -n "${IMAGE_READY:-}" ] && s3_sh 'rm -rf /s3/* /s3/.[!.]*' || true
   $ENGINE rm -f "$PG" >/dev/null 2>&1 || true
   [ "$ENGINE" = docker ] && docker network rm "$PREFIX" >/dev/null 2>&1 || true
   if [ -n "${KEEP:-}" ]; then say "kept $work"; else rm -rf "$work"; fi
@@ -38,6 +45,7 @@ if [ -z "$IMAGE" ]; then
   say "building $IMAGE"
   $ENGINE build -t "$IMAGE" "$here/.." >/dev/null
 fi
+IMAGE_READY=1
 
 # ----
 # PostgreSQL 17
@@ -78,7 +86,7 @@ CREATE ROLE schema_migrator LOGIN PASSWORD 'migrator';
 CREATE SCHEMA app AUTHORIZATION schema_migrator;
 CREATE SCHEMA schema_migrations AUTHORIZATION schema_migrator;
 SQL
-  rm -rf "${s3:?}"/*
+  s3_sh 'rm -rf /s3/* && mkdir -p /s3/bundles && chmod 0777 /s3/bundles' 
 }
 
 # ----
@@ -95,8 +103,8 @@ bundle() {
   mkdir -p "$src"
   for d in "$@"; do cp "$d"/* "$src"/; done
   chmod -R a+rX "$src"
-  mkdir -p "$s3/bundles"
-  $ENGINE run --rm -v "$src:/src" -v "$s3:/s3" --entrypoint /bin/sh "$IMAGE" -c "
+  $ENGINE run --rm -u 0 -v "$src:/src" -v "$s3:/s3" --entrypoint /bin/sh "$IMAGE" -c "
+    mkdir -p /s3/bundles
     tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C /src -cf - . | gzip -n -9 > /s3/bundles/$name.tgz
     sha256sum /s3/bundles/$name.tgz | cut -d' ' -f1 > /s3/bundles/$name.tgz.sha
     cut -c1-64 /s3/bundles/$name.tgz.sha | tr a-f A-F | basenc --base16 -d | base64 | tr -d '\n' > /s3/bundles/$name.tgz.checksum
@@ -241,7 +249,7 @@ case_refusals() {
   check "the refusal names transaction control" has commit1 "transaction control"
 
   bundle basic "$here/fixtures/basic" >/dev/null
-  printf 'tampered' >> "$s3/bundles/basic.tgz"
+  s3_sh "printf tampered >> /s3/bundles/basic.tgz"
   migrate tamper1 plan basic
   check "a tampered bundle is rejected (exit 4)" eq "$(rc_of tamper1)" 4
   check "bundle_rejected status" eq "$(jqr tamper1 .status)" bundle_rejected

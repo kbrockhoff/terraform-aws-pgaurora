@@ -98,12 +98,13 @@ module "migrations" {
   instance_name    = "app"
 
   database = {
-    cluster_id           = module.main.cluster_id
-    writer_endpoint      = module.main.writer_endpoint
-    port                 = module.main.port
-    database_name        = module.main.database_name
-    security_group_id    = module.main.security_group_id
-    migrator_connect_arn = module.main.app_user_connect_arns["schema_migrator"]
+    cluster_id        = module.main.cluster_id
+    writer_endpoint   = module.main.writer_endpoint
+    port              = module.main.port
+    database_name     = module.main.database_name
+    security_group_id = module.main.security_group_id
+    # Empty when enabled = false
+    migrator_connect_arn = try(module.main.app_user_connect_arns["schema_migrator"], "")
   }
   network = {
     vpc_id     = module.main.vpc_id
