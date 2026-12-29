@@ -25,10 +25,13 @@ consistent naming and tagging.
   TLS required (`rds.force_ssl = 1`); no ingress unless you list consumers; optional pgAudit logging.
 - **Observability**: postgresql log export, Enhanced Monitoring, Performance Insights, metric alarms and
   availability notifications (failover, failure, maintenance, recovery).
+- **GitOps schema migrations**: SQL migration files in your application repository, planned and validated
+  on pull requests and applied through each environment's approval gate by a shared GitHub workflow
+  ([`modules/schema-migrations`](modules/schema-migrations)).
 - **Submodules**: [`modules/proxy`](modules/proxy) (RDS Proxy, IAM auth),
   [`modules/password-rotator`](modules/password-rotator), [`modules/cdc-dms`](modules/cdc-dms),
-  [`modules/cdc-debezium`](modules/cdc-debezium), [`modules/deployer`](modules/deployer) (CI/CD
-  least-privilege policies) and `modules/cost-estimation`.
+  [`modules/cdc-debezium`](modules/cdc-debezium), [`modules/schema-migrations`](modules/schema-migrations),
+  [`modules/deployer`](modules/deployer) (CI/CD least-privilege policies) and `modules/cost-estimation`.
 
 ## Usage
 
@@ -93,8 +96,8 @@ module "db" {
 Grant each IAM user's role `rds-db:connect` on the ARN in `app_user_connect_arns` or
 `human_user_connect_arns`, then connect with a token from `aws rds generate-db-auth-token` over TLS.
 
-See [`examples/`](examples) for the defaults, complete, proxy, standalone password-rotator and snapshot-restore
-configurations.
+See [`examples/`](examples) for the defaults, complete, proxy, standalone password-rotator, snapshot-restore,
+CDC and schema-migrations configurations.
 
 ## Environment defaults
 
@@ -184,7 +187,31 @@ only when the statements change or the cluster is replaced. Requirements on that
 - a POSIX shell (`sh`). On Windows, use WSL or Git Bash.
 
 No network path to the database is needed. Additional statements are visible in plan output, so they must
-never contain credentials, and they must be safe to run more than once.
+never contain credentials, and they must be safe to run more than once. Keep the setup to roles, grants and
+extensions: put tables, indexes and other application schema in [migrations](#schema-migrations).
+
+## Schema migrations
+
+[`modules/schema-migrations`](modules/schema-migrations) adds versioned SQL migrations (Flyway) run from
+GitHub Actions: the shared workflow
+[`.github/workflows/schema-migrations.yml`](.github/workflows/schema-migrations.yml) runs `plan` and a
+rolled-back `validate` on pull requests, then `apply` in each environment after a merge, as a short ECS
+Fargate task inside the VPC that connects with IAM authentication. Every run is recorded in the database
+and the artifact bucket, and Production gets a failure alarm and an optional drift check.
+
+The root module is unchanged. Declare the migration role as an IAM read-write app user whose schemas
+include the history schema, and pass the cluster outputs to the submodule:
+
+```hcl
+users_config = {
+  app_users = {
+    schema_migrator = { access = "read_write", schemas = ["schema_migrations", "app"] }
+  }
+}
+```
+
+See [`examples/schema-migrations`](examples/schema-migrations), including the caller workflow for your
+application repository.
 
 ## Snapshot restore
 
@@ -224,8 +251,6 @@ module "proxy" {
   cluster_id                = module.db.cluster_id
   cluster_resource_id       = module.db.cluster_resource_id
   cluster_security_group_id = module.db.security_group_id
-  subnet_ids                = module.db.subnet_ids
-  vpc_id                    = module.db.vpc_id
   kms_key_arn               = module.db.kms_key_arn
   iam_user_names            = ["orders_api", "orders_report"]
   reader_endpoint_enabled   = true
@@ -370,8 +395,18 @@ The module's own key policy (`kms.tf`) is a working reference.
 
 ## Network
 
-The cluster is placed in the subnets tagged `<networktags_name> = "database"` (default tag key
-`NetworkTags`), or in `network_config.subnet_ids`. The subnets must span at least 2 Availability Zones, or
+Every module and submodule finds its network by the `<networktags_name>` tag (default key `NetworkTags`)
+unless it is given one:
+
+| What | Tag value | Override (root module) | Override (submodules) |
+|---|---|---|---|
+| VPC | `standard` | `network_config.vpc_id` | `vpc_id` or `network.vpc_id` |
+| Cluster and proxy subnets | `database` | `network_config.subnet_ids` | `subnet_ids` (proxy) |
+| Lambda, ECS and DMS subnets | `nonroutable` | `network_config.client_subnet_ids` | `subnet_ids` or `network.subnet_ids` |
+
+Subnets are looked up inside the VPC. Explicit subnets without an explicit VPC set the VPC to theirs.
+
+The cluster is placed in the database subnets. The subnets must span at least 2 Availability Zones, or
 3 when there are 2 or more readers. The cluster security group has no ingress rules except those for
 `network_config.allowed_security_group_ids` and `allowed_cidr_blocks`, the proxy, the rotation function,
 `cdc_config.external_sources` (mode `external`) and the CDC pipeline's security group (modes `dms` and
@@ -467,8 +502,8 @@ sent to Kinesis, is billed by the NAT gateway and is not in the cost estimate.
 | <a name="input_extensions"></a> [extensions](#input\_extensions) | PostgreSQL extensions to install in the target database during initial SQL setup. Names must be on the module's allowlist (see README); "pgvector" is accepted as an alias for "vector". Removing an entry never drops the extension. | <pre>list(object({<br/>    name    = string<br/>    schema  = optional(string)<br/>    version = optional(string)<br/>  }))</pre> | `[]` | no |
 | <a name="input_keep_final_snapshot"></a> [keep\_final\_snapshot](#input\_keep\_final\_snapshot) | Take a final snapshot when the cluster is destroyed. Null uses the environment\_type default: true for<br/>Production and MissionCritical, false otherwise. While true, the module-created KMS key's policy denies<br/>kms:ScheduleKeyDeletion so the key that encrypts the snapshot cannot be deleted: terraform destroy<br/>removes the cluster (taking the snapshot) and then fails at the key. Remove the key from state to<br/>finish, or set this to false and apply before destroying to delete the key with the cluster. | `bool` | `null` | no |
 | <a name="input_monitoring_config"></a> [monitoring\_config](#input\_monitoring\_config) | Enhanced Monitoring and Performance Insights. enabled = null takes the environment default (on for Production and MissionCritical). interval\_seconds overrides the Enhanced Monitoring interval. | <pre>object({<br/>    enabled          = optional(bool)<br/>    interval_seconds = optional(number)<br/>  })</pre> | `{}` | no |
-| <a name="input_network_config"></a> [network\_config](#input\_network\_config) | Network placement and access.<br/>- subnet\_ids: explicit database subnet IDs. Empty uses subnets tagged <networktags\_name> = "database".<br/>- client\_subnet\_ids: subnets for the database clients the module runs (password rotation function,<br/>  DMS replication instance, Debezium tasks). Empty uses the VPC's subnets tagged<br/>  <networktags\_name> = "nonroutable". They must reach AWS APIs through the VPC's endpoints or NAT;<br/>  the module creates no VPC endpoints.<br/>- allowed\_security\_group\_ids: security groups admitted on the database port. Empty by default.<br/>- allowed\_cidr\_blocks: IPv4 CIDR blocks admitted on the database port. Empty by default. | <pre>object({<br/>    subnet_ids                 = optional(list(string), [])<br/>    client_subnet_ids          = optional(list(string), [])<br/>    allowed_security_group_ids = optional(list(string), [])<br/>    allowed_cidr_blocks        = optional(list(string), [])<br/>  })</pre> | `{}` | no |
-| <a name="input_networktags_name"></a> [networktags\_name](#input\_networktags\_name) | Name of the network tags key used for subnet classification. Database subnets are found by the value 'database', client subnets by 'nonroutable'. | `string` | `"NetworkTags"` | no |
+| <a name="input_network_config"></a> [network\_config](#input\_network\_config) | Network placement and access. By default everything is found by the <networktags\_name> tag.<br/>- vpc\_id: the VPC. Empty uses the VPC tagged <networktags\_name> = "standard", or the VPC of<br/>  subnet\_ids when those are given.<br/>- subnet\_ids: explicit database subnet IDs. Empty uses the VPC's subnets tagged<br/>  <networktags\_name> = "database".<br/>- client\_subnet\_ids: subnets for the database clients the module runs (password rotation function,<br/>  DMS replication instance, Debezium tasks). Empty uses the VPC's subnets tagged<br/>  <networktags\_name> = "nonroutable". They must reach AWS APIs through the VPC's endpoints or NAT;<br/>  the module creates no VPC endpoints.<br/>- allowed\_security\_group\_ids: security groups admitted on the database port. Empty by default.<br/>- allowed\_cidr\_blocks: IPv4 CIDR blocks admitted on the database port. Empty by default. | <pre>object({<br/>    vpc_id                     = optional(string, "")<br/>    subnet_ids                 = optional(list(string), [])<br/>    client_subnet_ids          = optional(list(string), [])<br/>    allowed_security_group_ids = optional(list(string), [])<br/>    allowed_cidr_blocks        = optional(list(string), [])<br/>  })</pre> | `{}` | no |
+| <a name="input_networktags_name"></a> [networktags\_name](#input\_networktags\_name) | Name of the network tags key used for network classification. The VPC is found by the value 'standard', database subnets by 'database', client subnets (Lambda, ECS, DMS) by 'nonroutable'. | `string` | `"NetworkTags"` | no |
 | <a name="input_setup_config"></a> [setup\_config](#input\_setup\_config) | Initial SQL setup through the RDS Data API.<br/>- data\_api\_enabled: turn on the Data API even when no setup is requested (for your own tooling).<br/>- additional\_sql\_statements: statements run after users, grants and extensions. They are stored in<br/>  plan output, so they must never contain credentials, and must be safe to run more than once. | <pre>object({<br/>    data_api_enabled          = optional(bool, false)<br/>    additional_sql_statements = optional(list(string), [])<br/>  })</pre> | `{}` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags/labels to apply to all resources (usually generated by terraform-external-context). | `map(string)` | `{}` | no |
 | <a name="input_users_config"></a> [users\_config](#input\_users\_config) | Database users created by the initial SQL setup.<br/>- app\_users: map of user name to access ("read\_write" \| "read\_only", default "read\_write"),<br/>  auth ("iam" \| "password", default "iam") and schemas (default ["public"]).<br/>  Password users get a Secrets Manager secret rotated by the password rotator submodule and connect<br/>  directly to the cluster (the proxy submodule supports IAM only).<br/>- human\_users: map of user name to access (default "read\_only") and schemas, IAM login only.<br/>- password\_rotation\_days: rotation schedule for password users.<br/>- secretsmanager\_egress\_cidr\_blocks: where the rotator reaches the Secrets Manager API on 443.<br/>  Null allows 0.0.0.0/0, which covers both the VPC's Secrets Manager endpoint and the public<br/>  endpoint through NAT. List the endpoint's CIDRs to narrow it. | <pre>object({<br/>    app_users = optional(map(object({<br/>      access  = optional(string, "read_write")<br/>      auth    = optional(string, "iam")<br/>      schemas = optional(list(string), ["public"])<br/>    })), {})<br/>    human_users = optional(map(object({<br/>      access  = optional(string, "read_only")<br/>      schemas = optional(list(string), ["public"])<br/>    })), {})<br/>    password_rotation_days            = optional(number, 30)<br/>    secretsmanager_egress_cidr_blocks = optional(list(string))<br/>  })</pre> | `{}` | no |

@@ -294,7 +294,7 @@ variable "firehose_iceberg_ingest_gb" {
 }
 
 variable "fargate_vcpu_hours" {
-  description = "Fargate ARM64 vCPU-hours per month"
+  description = "Fargate vCPU-hours per month (architecture: fargate_cpu_architecture)"
   type        = number
   default     = 0
 
@@ -305,13 +305,35 @@ variable "fargate_vcpu_hours" {
 }
 
 variable "fargate_memory_gb_hours" {
-  description = "Fargate ARM64 memory GB-hours per month"
+  description = "Fargate memory GB-hours per month (architecture: fargate_cpu_architecture)"
   type        = number
   default     = 0
 
   validation {
     condition     = var.fargate_memory_gb_hours >= 0
     error_message = "fargate_memory_gb_hours must be zero or positive."
+  }
+}
+
+variable "fargate_cpu_architecture" {
+  description = "CPU architecture of the Fargate hours: ARM64 or X86_64 (Linux)"
+  type        = string
+  default     = "ARM64"
+
+  validation {
+    condition     = contains(["ARM64", "X86_64"], var.fargate_cpu_architecture)
+    error_message = "fargate_cpu_architecture must be ARM64 or X86_64."
+  }
+}
+
+variable "cloudwatch_custom_metric_count" {
+  description = "CloudWatch custom metrics published in the month (each metric name and dimension set counts once)"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.cloudwatch_custom_metric_count >= 0
+    error_message = "cloudwatch_custom_metric_count must be zero or positive."
   }
 }
 
@@ -323,5 +345,38 @@ variable "s3tables_storage_gb" {
   validation {
     condition     = var.s3tables_storage_gb >= 0
     error_message = "s3tables_storage_gb must be zero or positive."
+  }
+}
+
+variable "s3_storage_gb" {
+  description = "GB stored in S3 Standard (for example schema migration bundles, results and snapshots)"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.s3_storage_gb >= 0
+    error_message = "s3_storage_gb must be zero or positive."
+  }
+}
+
+variable "ecr_storage_gb" {
+  description = "GB stored in private ECR repositories (for example cached runner images)"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.ecr_storage_gb >= 0
+    error_message = "ecr_storage_gb must be zero or positive."
+  }
+}
+
+variable "scheduler_invocations" {
+  description = "EventBridge Scheduler invocations per month, priced at the list rate beyond the account-wide free tier"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.scheduler_invocations >= 0
+    error_message = "scheduler_invocations must be zero or positive."
   }
 }

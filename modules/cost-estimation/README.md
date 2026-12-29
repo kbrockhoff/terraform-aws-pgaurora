@@ -32,8 +32,9 @@ exactly one product in every region.
 | `kinesis_extended_retention` | Kinesis on-demand GB-month retained beyond 24 hours | `kinesis_extended_retention_gb_months` |
 | `kinesis_channel_processed` | Kinesis channel (On-demand Standard) GB processed to S3 Tables | `kinesis_channel_processed_gb` |
 | `firehose_iceberg_ingest` | Data Firehose GB from a Kinesis stream to Iceberg tables (first tier) | `firehose_iceberg_ingest_gb` |
-| `fargate_vcpu_hours` | Fargate ARM64 vCPU-hour | `fargate_vcpu_hours` |
-| `fargate_memory_gb_hours` | Fargate ARM64 GB-hour | `fargate_memory_gb_hours` |
+| `fargate_vcpu_hours` | Fargate vCPU-hour, ARM64 or x86_64 (`fargate_cpu_architecture`) | `fargate_vcpu_hours` |
+| `fargate_memory_gb_hours` | Fargate GB-hour, ARM64 or x86_64 | `fargate_memory_gb_hours` |
+| `cloudwatch_custom_metrics` | CloudWatch custom metric-month, first paid tier | `cloudwatch_custom_metric_count` |
 | `s3tables_storage` | S3 Tables storage GB-month | `s3tables_storage_gb` |
 
 A lookup runs only when its quantity is above zero, so a component the parent does not use
@@ -63,6 +64,12 @@ never fails the plan in a region that lacks the product (RDS Proxy is not offere
   `c6i` and `r6i` classes are not sold in some regions either. A lookup for such a region fails the plan,
   as would the resource.
 
+- Schema migrations (`modules/schema-migrations`): Fargate ARM64 vCPU and GB hours from runs per month,
+  minutes per run and the task size; S3 Standard storage for bundles and snapshots (0.1 GB); ECR storage
+  for the cached image (0.3 GB, only with the pull-through cache); log ingestion (0.02 GB); the failure
+  alarm; and EventBridge Scheduler invocations for the drift check (30 a month, under the free tier in
+  practice, priced at the list rate of USD 1 per million). S3 requests and the ECS cluster are not priced.
+
 The parent's usage assumptions (storage, I/O, serverless capacity, log volume, proxy) and their
 defaults are documented with `cost_estimation_config` in the parent README.
 
@@ -86,13 +93,42 @@ No modules.
 
 ## Resources
 
-No resources.
+| Name | Type |
+| ---- | ---- |
+| [aws_pricing_product.aurora_backup_storage](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.aurora_instance_hours](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.aurora_io_requests](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.aurora_serverless_acu_hours](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.aurora_storage](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.aurora_usage_prefix](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.cloudwatch_alarms](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.cloudwatch_custom_metrics](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.cloudwatch_log_ingestion](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.dms_instance_hours](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.dms_storage](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.ecr_storage](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.fargate_memory_gb_hours](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.fargate_vcpu_hours](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.fargate_x86_memory_gb_hours](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.fargate_x86_vcpu_hours](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.firehose_iceberg_ingest](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.kinesis_channel_processed](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.kinesis_extended_retention](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.kinesis_ingest](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.kinesis_stream_hours](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.kms_keys](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.lambda_duration](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.lambda_requests](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.rds_proxy_capacity](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.s3_storage](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.s3tables_storage](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.secretsmanager_secrets](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
+| [aws_pricing_product.sns_requests](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/data-sources/pricing_product) | data source |
 
 ## Inputs
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
-| <a name="input_region"></a> [region](#input\_region) | AWS region where the parent module deploys its resources, e.g. us-west-2 | `string` | n/a | yes |
 | <a name="input_aurora_backup_storage_gb"></a> [aurora\_backup\_storage\_gb](#input\_aurora\_backup\_storage\_gb) | Backup storage in GB beyond the free allowance (100% of cluster storage) | `number` | `0` | no |
 | <a name="input_aurora_compute_model"></a> [aurora\_compute\_model](#input\_aurora\_compute\_model) | Compute model of the cluster, serverless or provisioned. Selects RDS Proxy pricing per ACU or per vCPU. | `string` | `"provisioned"` | no |
 | <a name="input_aurora_instance_class"></a> [aurora\_instance\_class](#input\_aurora\_instance\_class) | Provisioned instance class to price, e.g. db.r8g.large. Used only when aurora\_instance\_hours is above zero. | `string` | `"db.r8g.large"` | no |
@@ -103,14 +139,17 @@ No resources.
 | <a name="input_aurora_serverless_floor_acu_hours"></a> [aurora\_serverless\_floor\_acu\_hours](#input\_aurora\_serverless\_floor\_acu\_hours) | Serverless v2 ACU-hours a CDC-enabled writer runs at its 0.5 ACU floor instead of pausing | `number` | `0` | no |
 | <a name="input_aurora_storage_gb"></a> [aurora\_storage\_gb](#input\_aurora\_storage\_gb) | Average cluster storage in GB | `number` | `0` | no |
 | <a name="input_cloudwatch_alarm_count"></a> [cloudwatch\_alarm\_count](#input\_cloudwatch\_alarm\_count) | Number of standard resolution CloudWatch alarm metrics; an anomaly detection alarm counts as 3 | `number` | `0` | no |
+| <a name="input_cloudwatch_custom_metric_count"></a> [cloudwatch\_custom\_metric\_count](#input\_cloudwatch\_custom\_metric\_count) | CloudWatch custom metrics published in the month (each metric name and dimension set counts once) | `number` | `0` | no |
 | <a name="input_cloudwatch_log_ingestion_gb"></a> [cloudwatch\_log\_ingestion\_gb](#input\_cloudwatch\_log\_ingestion\_gb) | CloudWatch Logs ingestion per month in GB | `number` | `0` | no |
 | <a name="input_dms_instance_class"></a> [dms\_instance\_class](#input\_dms\_instance\_class) | DMS replication instance class, e.g. dms.t3.small | `string` | `"dms.t3.small"` | no |
 | <a name="input_dms_instance_hours"></a> [dms\_instance\_hours](#input\_dms\_instance\_hours) | DMS replication instance hours per month | `number` | `0` | no |
 | <a name="input_dms_multi_az"></a> [dms\_multi\_az](#input\_dms\_multi\_az) | Price the DMS replication instance and its storage as Multi-AZ | `bool` | `false` | no |
 | <a name="input_dms_storage_gb"></a> [dms\_storage\_gb](#input\_dms\_storage\_gb) | DMS replication instance allocated storage in GB | `number` | `0` | no |
+| <a name="input_ecr_storage_gb"></a> [ecr\_storage\_gb](#input\_ecr\_storage\_gb) | GB stored in private ECR repositories (for example cached runner images) | `number` | `0` | no |
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources | `bool` | `true` | no |
-| <a name="input_fargate_memory_gb_hours"></a> [fargate\_memory\_gb\_hours](#input\_fargate\_memory\_gb\_hours) | Fargate ARM64 memory GB-hours per month | `number` | `0` | no |
-| <a name="input_fargate_vcpu_hours"></a> [fargate\_vcpu\_hours](#input\_fargate\_vcpu\_hours) | Fargate ARM64 vCPU-hours per month | `number` | `0` | no |
+| <a name="input_fargate_cpu_architecture"></a> [fargate\_cpu\_architecture](#input\_fargate\_cpu\_architecture) | CPU architecture of the Fargate hours: ARM64 or X86\_64 (Linux) | `string` | `"ARM64"` | no |
+| <a name="input_fargate_memory_gb_hours"></a> [fargate\_memory\_gb\_hours](#input\_fargate\_memory\_gb\_hours) | Fargate memory GB-hours per month (architecture: fargate\_cpu\_architecture) | `number` | `0` | no |
+| <a name="input_fargate_vcpu_hours"></a> [fargate\_vcpu\_hours](#input\_fargate\_vcpu\_hours) | Fargate vCPU-hours per month (architecture: fargate\_cpu\_architecture) | `number` | `0` | no |
 | <a name="input_firehose_iceberg_ingest_gb"></a> [firehose\_iceberg\_ingest\_gb](#input\_firehose\_iceberg\_ingest\_gb) | GB per month Data Firehose reads from a Kinesis stream and delivers to Apache Iceberg tables | `number` | `0` | no |
 | <a name="input_kinesis_channel_processed_gb"></a> [kinesis\_channel\_processed\_gb](#input\_kinesis\_channel\_processed\_gb) | GB processed per month by a Kinesis channel delivering to S3 Tables | `number` | `0` | no |
 | <a name="input_kinesis_extended_retention_gb_months"></a> [kinesis\_extended\_retention\_gb\_months](#input\_kinesis\_extended\_retention\_gb\_months) | GB-months of on-demand stream data held beyond the included 24 hours (up to 7 days) | `number` | `0` | no |
@@ -120,7 +159,10 @@ No resources.
 | <a name="input_lambda_duration_gb_seconds"></a> [lambda\_duration\_gb\_seconds](#input\_lambda\_duration\_gb\_seconds) | Lambda duration per month in GB-seconds (memory in GB times seconds) | `number` | `0` | no |
 | <a name="input_lambda_requests"></a> [lambda\_requests](#input\_lambda\_requests) | Lambda invocations per month | `number` | `0` | no |
 | <a name="input_rds_proxy_monthly_hours"></a> [rds\_proxy\_monthly\_hours](#input\_rds\_proxy\_monthly\_hours) | Hours per month an RDS Proxy fronts the cluster, e.g. 730, or 0 for no proxy | `number` | `0` | no |
+| <a name="input_region"></a> [region](#input\_region) | AWS region where the parent module deploys its resources, e.g. us-west-2 | `string` | n/a | yes |
+| <a name="input_s3_storage_gb"></a> [s3\_storage\_gb](#input\_s3\_storage\_gb) | GB stored in S3 Standard (for example schema migration bundles, results and snapshots) | `number` | `0` | no |
 | <a name="input_s3tables_storage_gb"></a> [s3tables\_storage\_gb](#input\_s3tables\_storage\_gb) | GB stored in S3 Tables | `number` | `0` | no |
+| <a name="input_scheduler_invocations"></a> [scheduler\_invocations](#input\_scheduler\_invocations) | EventBridge Scheduler invocations per month, priced at the list rate beyond the account-wide free tier | `number` | `0` | no |
 | <a name="input_secretsmanager_secret_count"></a> [secretsmanager\_secret\_count](#input\_secretsmanager\_secret\_count) | Number of Secrets Manager secrets | `number` | `0` | no |
 | <a name="input_sns_requests"></a> [sns\_requests](#input\_sns\_requests) | SNS publish requests per month | `number` | `0` | no |
 

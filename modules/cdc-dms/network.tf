@@ -8,7 +8,7 @@ resource "aws_security_group" "pipeline" {
 
   name        = local.base_name
   description = "DMS replication instance for ${var.name_prefix} CDC"
-  vpc_id      = var.network.vpc_id
+  vpc_id      = local.vpc_id
 
   tags = merge(var.tags, {
     Name = local.base_name
@@ -16,6 +16,10 @@ resource "aws_security_group" "pipeline" {
 
   lifecycle {
     create_before_destroy = true
+    precondition {
+      condition     = !var.enabled || length(local.subnet_ids) >= 2
+      error_message = "Not enough subnets (the replication instance needs 2 or more, in different Availability Zones): tag subnets in the VPC <networktags_name> = nonroutable, or set network.subnet_ids."
+    }
   }
 }
 

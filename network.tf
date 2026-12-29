@@ -39,6 +39,14 @@ resource "aws_security_group" "cluster" {
 
   lifecycle {
     create_before_destroy = true
+    precondition {
+      condition     = length(local.subnet_ids) > 0
+      error_message = "No database subnets: tag subnets in ${local.vpc_id} ${var.networktags_name} = \"database\", or set network_config.subnet_ids."
+    }
+    precondition {
+      condition     = alltrue([for s in data.aws_subnet.database : s.vpc_id == local.vpc_id])
+      error_message = "Every database subnet must be in ${local.vpc_id} (network_config.vpc_id, or the VPC tagged ${var.networktags_name} = \"standard\")."
+    }
   }
 }
 

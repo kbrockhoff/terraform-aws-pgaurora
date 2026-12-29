@@ -3,6 +3,8 @@
 # ----
 
 locals {
+  fargate_x86 = var.fargate_cpu_architecture == "X86_64"
+
   # The parent passes a provider pinned to us-east-1, where the Pricing API is available
   pricing_enabled = var.enabled
 
@@ -43,37 +45,50 @@ locals {
     var.kinesis_extended_retention_gb_months > 0 ? { kinesis_extended_retention = data.aws_pricing_product.kinesis_extended_retention[0].result } : {},
     var.kinesis_channel_processed_gb > 0 ? { kinesis_channel_processed = data.aws_pricing_product.kinesis_channel_processed[0].result } : {},
     var.firehose_iceberg_ingest_gb > 0 ? { firehose_iceberg_ingest = data.aws_pricing_product.firehose_iceberg_ingest[0].result } : {},
-    var.fargate_vcpu_hours > 0 ? { fargate_vcpu_hours = data.aws_pricing_product.fargate_vcpu_hours[0].result } : {},
-    var.fargate_memory_gb_hours > 0 ? { fargate_memory_gb_hours = data.aws_pricing_product.fargate_memory_gb_hours[0].result } : {},
+    var.fargate_vcpu_hours > 0 ? { fargate_vcpu_hours = (local.fargate_x86 ?
+      data.aws_pricing_product.fargate_x86_vcpu_hours[0].result : data.aws_pricing_product.fargate_vcpu_hours[0].result)
+    } : {},
+    var.fargate_memory_gb_hours > 0 ? { fargate_memory_gb_hours = (local.fargate_x86 ?
+      data.aws_pricing_product.fargate_x86_memory_gb_hours[0].result : data.aws_pricing_product.fargate_memory_gb_hours[0].result)
+    } : {},
+    var.cloudwatch_custom_metric_count > 0 ? { cloudwatch_custom_metrics = data.aws_pricing_product.cloudwatch_custom_metrics[0].result } : {},
     var.s3tables_storage_gb > 0 ? { s3tables_storage = data.aws_pricing_product.s3tables_storage[0].result } : {},
+    var.s3_storage_gb > 0 ? { s3_storage = data.aws_pricing_product.s3_storage[0].result } : {},
+    var.ecr_storage_gb > 0 ? { ecr_storage = data.aws_pricing_product.ecr_storage[0].result } : {},
   ) : {}
 
   # us-east-1 on-demand prices in USD, used only when a result cannot be parsed
   default_unit_prices = {
-    aurora_instance_hours       = 0.276      # per instance-hour, db.r8g.large Standard
-    aurora_serverless_acu_hours = 0.12       # per ACU-hour, Standard
-    aurora_storage              = 0.10       # per GB-month, Standard
-    aurora_io_requests          = 0.0000002  # per I/O request
-    aurora_backup_storage       = 0.021      # per GB-month
-    rds_proxy_capacity          = 0.015      # per vCPU-hour or ACU-hour
-    secretsmanager_secrets      = 0.40       # per secret-month
-    lambda_requests             = 0.0000002  # per request
-    lambda_duration             = 0.00001667 # per GB-second, x86_64
-    kms_keys                    = 1.00       # per key-month
-    cloudwatch_log_ingestion    = 0.50       # per GB ingested
-    cloudwatch_alarms           = 0.10       # per standard alarm-month
-    sns_requests                = 0.0000005  # per request beyond the free tier
-    dms_instance_hours          = 0.0372     # per instance-hour, dms.t3.small Single-AZ
-    dms_storage                 = 0.115      # per GB-month, Single-AZ
-    kinesis_stream_hours        = 0.04       # per on-demand stream-hour
-    kinesis_ingest              = 0.08       # per GB ingested, on-demand
-    kinesis_extended_retention  = 0.10       # per GB-month retained beyond 24 hours
-    kinesis_channel_processed   = 0.035      # per GB processed to S3 Tables, On-demand Standard
-    firehose_iceberg_ingest     = 0.045      # per GB from Kinesis to Iceberg tables, first tier
-    fargate_vcpu_hours          = 0.03238    # per vCPU-hour, ARM64
-    fargate_memory_gb_hours     = 0.00356    # per GB-hour, ARM64
-    s3tables_storage            = 0.0265     # per GB-month, first tier
+    aurora_instance_hours       = 0.276                                  # per instance-hour, db.r8g.large Standard
+    aurora_serverless_acu_hours = 0.12                                   # per ACU-hour, Standard
+    aurora_storage              = 0.10                                   # per GB-month, Standard
+    aurora_io_requests          = 0.0000002                              # per I/O request
+    aurora_backup_storage       = 0.021                                  # per GB-month
+    rds_proxy_capacity          = 0.015                                  # per vCPU-hour or ACU-hour
+    secretsmanager_secrets      = 0.40                                   # per secret-month
+    lambda_requests             = 0.0000002                              # per request
+    lambda_duration             = 0.00001667                             # per GB-second, x86_64
+    kms_keys                    = 1.00                                   # per key-month
+    cloudwatch_log_ingestion    = 0.50                                   # per GB ingested
+    cloudwatch_alarms           = 0.10                                   # per standard alarm-month
+    sns_requests                = 0.0000005                              # per request beyond the free tier
+    dms_instance_hours          = 0.0372                                 # per instance-hour, dms.t3.small Single-AZ
+    dms_storage                 = 0.115                                  # per GB-month, Single-AZ
+    kinesis_stream_hours        = 0.04                                   # per on-demand stream-hour
+    kinesis_ingest              = 0.08                                   # per GB ingested, on-demand
+    kinesis_extended_retention  = 0.10                                   # per GB-month retained beyond 24 hours
+    kinesis_channel_processed   = 0.035                                  # per GB processed to S3 Tables, On-demand Standard
+    firehose_iceberg_ingest     = 0.045                                  # per GB from Kinesis to Iceberg tables, first tier
+    fargate_vcpu_hours          = local.fargate_x86 ? 0.04048 : 0.03238  # per vCPU-hour, ARM64 or x86_64
+    fargate_memory_gb_hours     = local.fargate_x86 ? 0.004445 : 0.00356 # per GB-hour, ARM64 or x86_64
+    cloudwatch_custom_metrics   = 0.30                                   # per metric-month, first tier
+    s3tables_storage            = 0.0265                                 # per GB-month, first tier
+    s3_storage                  = 0.023                                  # per GB-month, S3 Standard first tier
+    ecr_storage                 = 0.10                                   # per GB-month
   }
+
+  # EventBridge Scheduler has no Pricing API product; list price beyond the free tier
+  scheduler_invocation_price = 0.000001 # per invocation
 
   # Paid price tiers of each product's on-demand offer. $0 free tiers are account-wide,
   # so they are not credited to a single module.
@@ -115,6 +130,7 @@ locals {
     kms_keys                    = var.kms_key_count * local.unit_prices.kms_keys
     cloudwatch_log_ingestion    = var.cloudwatch_log_ingestion_gb * local.unit_prices.cloudwatch_log_ingestion
     cloudwatch_alarms           = var.cloudwatch_alarm_count * local.unit_prices.cloudwatch_alarms
+    cloudwatch_custom_metrics   = var.cloudwatch_custom_metric_count * local.unit_prices.cloudwatch_custom_metrics
     sns_requests                = var.sns_requests * local.unit_prices.sns_requests
     aurora_cdc_writer_floor     = var.aurora_serverless_floor_acu_hours * local.unit_prices.aurora_serverless_acu_hours
     dms_instance_hours          = var.dms_instance_hours * local.unit_prices.dms_instance_hours
@@ -127,6 +143,9 @@ locals {
     fargate_vcpu_hours          = var.fargate_vcpu_hours * local.unit_prices.fargate_vcpu_hours
     fargate_memory_gb_hours     = var.fargate_memory_gb_hours * local.unit_prices.fargate_memory_gb_hours
     s3tables_storage            = var.s3tables_storage_gb * local.unit_prices.s3tables_storage
+    s3_storage                  = var.s3_storage_gb * local.unit_prices.s3_storage
+    ecr_storage                 = var.ecr_storage_gb * local.unit_prices.ecr_storage
+    scheduler_invocations       = var.scheduler_invocations * local.scheduler_invocation_price
   }
 
   total_monthly_cost = sum(values(local.costs))

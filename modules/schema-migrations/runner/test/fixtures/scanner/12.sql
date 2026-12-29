@@ -1,0 +1,4 @@
+WITH sample AS (SELECT 1) DELETE FROM orders;
+DELETE FROM orders USING (SELECT 1 WHERE true) AS x;
+DELETE FROM orders WHERE id = 1;
+DELETE FROM o WHERE(id=1);

@@ -44,12 +44,11 @@ module "main" {
 module "proxy" {
   source = "../../modules/proxy"
 
-  name_prefix                = var.name_prefix
-  cluster_id                 = module.main.cluster_id
-  cluster_resource_id        = module.main.cluster_resource_id
-  cluster_security_group_id  = module.main.security_group_id
-  subnet_ids                 = module.main.subnet_ids
-  vpc_id                     = module.main.vpc_id
+  name_prefix               = var.name_prefix
+  cluster_id                = module.main.cluster_id
+  cluster_resource_id       = module.main.cluster_resource_id
+  cluster_security_group_id = module.main.security_group_id
+  # The VPC tagged NetworkTags = standard and its subnets tagged database (the defaults)
   kms_key_arn                = module.main.kms_key_arn
   iam_user_names             = keys(local.iam_users)
   reader_endpoint_enabled    = true

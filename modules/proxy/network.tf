@@ -9,7 +9,7 @@ resource "aws_security_group" "proxy" {
   # A generated name lets create_before_destroy create the replacement next to the old group
   name_prefix = "${var.name_prefix}-proxy-"
   description = "RDS Proxy for ${var.cluster_id}"
-  vpc_id      = var.vpc_id
+  vpc_id      = local.vpc_id
 
   tags = merge(var.tags, {
     Name = "${var.name_prefix}-proxy"
@@ -17,6 +17,10 @@ resource "aws_security_group" "proxy" {
 
   lifecycle {
     create_before_destroy = true
+    precondition {
+      condition     = !var.enabled || length(local.subnet_ids) >= 2
+      error_message = "The proxy needs at least 2 subnets: tag subnets in the VPC <networktags_name> = database, or set subnet_ids."
+    }
   }
 }
 

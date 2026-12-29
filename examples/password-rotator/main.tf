@@ -25,25 +25,12 @@ module "main" {
   tags             = { Example = "password-rotator" }
 }
 
-data "aws_subnets" "nonroutable" {
-  filter {
-    name   = "vpc-id"
-    values = [module.main.vpc_id]
-  }
-
-  filter {
-    name   = "tag:NetworkTags"
-    values = ["nonroutable"]
-  }
-}
-
 module "password_rotator" {
   source = "../../modules/password-rotator"
 
   name_prefix = var.name_prefix # the root module creates no rotator here, so the names do not clash
-  # Clients run in the nonroutable subnets, which reach Secrets Manager through the VPC's endpoint or NAT
-  subnet_ids                = data.aws_subnets.nonroutable.ids
-  vpc_id                    = module.main.vpc_id
+  # Runs in the VPC tagged NetworkTags = standard, in its subnets tagged nonroutable (the defaults),
+  # which reach Secrets Manager through the VPC's endpoint or NAT
   cluster_security_group_id = module.main.security_group_id
   master_secret_arn         = module.main.master_secret_arn
   kms_key_arn               = module.main.kms_key_arn

@@ -546,7 +546,7 @@ data "aws_iam_policy_document" "network" {
   # Lambda ENIs left behind by the rotation function block security group deletion; the provider
   # removes them while deleting the group. Scoped to the cluster VPC, and omitted without one.
   dynamic "statement" {
-    for_each = var.vpc_id != "" ? [var.vpc_id] : []
+    for_each = local.vpc_id != "" ? [local.vpc_id] : []
     content {
       sid       = "Ec2RotatorEniCleanup"
       effect    = "Allow"

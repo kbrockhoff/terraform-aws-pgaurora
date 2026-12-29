@@ -1,0 +1,2 @@
+name_prefix       = "schemamig"
+oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"

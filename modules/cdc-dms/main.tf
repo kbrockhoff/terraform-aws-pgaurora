@@ -44,7 +44,7 @@ module "delivery" {
 resource "terraform_data" "subnets" {
   count = var.enabled ? 1 : 0
 
-  input = sort(var.network.subnet_ids)
+  input = sort(local.subnet_ids)
 }
 
 resource "aws_dms_replication_subnet_group" "this" {
@@ -52,7 +52,7 @@ resource "aws_dms_replication_subnet_group" "this" {
 
   replication_subnet_group_id          = local.base_name
   replication_subnet_group_description = "Private subnets for the ${var.name_prefix} CDC replication instance"
-  subnet_ids                           = var.network.subnet_ids
+  subnet_ids                           = local.subnet_ids
 
   tags = merge(var.tags, {
     Name = local.base_name

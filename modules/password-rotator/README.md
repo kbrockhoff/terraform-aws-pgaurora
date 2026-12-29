@@ -42,8 +42,8 @@ module "password_rotator" {
   source = "kbrockhoff/pgaurora/aws//modules/password-rotator"
 
   name_prefix               = "orders-prd"
-  subnet_ids                = data.aws_subnets.nonroutable.ids # subnets with a path to Secrets Manager
-  vpc_id                    = module.db.vpc_id
+  # Network: the VPC tagged NetworkTags = standard and its subnets tagged nonroutable (which need a path
+  # to Secrets Manager), unless vpc_id and subnet_ids are given
   cluster_security_group_id = module.db.security_group_id
   master_secret_arn         = module.db.master_secret_arn
   kms_key_arn               = module.db.kms_key_arn
@@ -86,14 +86,15 @@ No modules.
 | <a name="input_kms_key_arn"></a> [kms\_key\_arn](#input\_kms\_key\_arn) | ARN of the KMS key that encrypts the master secret, the rotated secrets and the function's log group | `string` | n/a | yes |
 | <a name="input_master_secret_arn"></a> [master\_secret\_arn](#input\_master\_secret\_arn) | ARN of the cluster's master user secret, used by the alternating-users strategy to manage users | `string` | n/a | yes |
 | <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | Organization unique prefix to use for resource names. Usually the parent cluster's name\_prefix. | `string` | n/a | yes |
-| <a name="input_subnet_ids"></a> [subnet\_ids](#input\_subnet\_ids) | Private subnet IDs the rotation function runs in. They must reach the Secrets Manager API through a VPC endpoint or NAT; the root module uses the subnets tagged nonroutable. | `list(string)` | n/a | yes |
-| <a name="input_vpc_id"></a> [vpc\_id](#input\_vpc\_id) | ID of the VPC containing the subnets | `string` | n/a | yes |
 | <a name="input_application_version"></a> [application\_version](#input\_application\_version) | Semantic version of the SecretsManagerRDSPostgreSQLRotationMultiUser application to deploy. Null deploys the latest published version. | `string` | `"1.1.770"` | no |
 | <a name="input_db_port"></a> [db\_port](#input\_db\_port) | Port the cluster listens on | `number` | `5432` | no |
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources | `bool` | `true` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | Retention of the rotation function's log group | `number` | `30` | no |
+| <a name="input_networktags_name"></a> [networktags\_name](#input\_networktags\_name) | Name of the network tags key: the VPC is found by the value 'standard', subnets by 'nonroutable' | `string` | `"NetworkTags"` | no |
 | <a name="input_secretsmanager_egress_cidr_blocks"></a> [secretsmanager\_egress\_cidr\_blocks](#input\_secretsmanager\_egress\_cidr\_blocks) | Where the function reaches the Secrets Manager API on port 443. Null allows 0.0.0.0/0, which covers both a VPC Secrets Manager endpoint and the public endpoint through NAT; list the endpoint's CIDRs to narrow it. | `list(string)` | `null` | no |
+| <a name="input_subnet_ids"></a> [subnet\_ids](#input\_subnet\_ids) | Subnet IDs for the rotation function. Empty uses the VPC's subnets tagged <networktags\_name> = "nonroutable". They must reach the AWS APIs the module needs through VPC endpoints or NAT. | `list(string)` | `[]` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags to apply to all resources | `map(string)` | `{}` | no |
+| <a name="input_vpc_id"></a> [vpc\_id](#input\_vpc\_id) | VPC ID. Empty uses the VPC tagged <networktags\_name> = "standard", or the VPC of subnet\_ids when given. | `string` | `""` | no |
 
 ## Outputs
 

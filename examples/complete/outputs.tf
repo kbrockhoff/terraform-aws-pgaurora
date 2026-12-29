@@ -37,3 +37,13 @@ output "monthly_cost_estimate" {
   description = "Estimated monthly cost in USD"
   value       = module.main.monthly_cost_estimate
 }
+
+output "migrations_pipeline_role_arn" {
+  description = "Pipeline role for the schema migrations shared workflow"
+  value       = module.migrations.pipeline_role_arn
+}
+
+output "migrations_config_parameter_name" {
+  description = "Run configuration parameter for the schema migrations shared workflow"
+  value       = module.migrations.config_parameter_name
+}

@@ -30,6 +30,11 @@ override_data {
 # Made-up database subnets in three Availability Zones (these four overrides), so tests do not
 # depend on the account's network
 override_data {
+  target = data.aws_vpc.standard
+  values = { id = "vpc-1" }
+}
+
+override_data {
   target = data.aws_subnets.database
   values = { ids = ["subnet-a", "subnet-b", "subnet-c"] }
 }

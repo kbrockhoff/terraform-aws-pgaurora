@@ -14,14 +14,25 @@ variable "name_prefix" {
   }
 }
 
+variable "networktags_name" {
+  description = "Name of the network tags key: the VPC is found by the value 'standard', subnets by 'nonroutable'"
+  type        = string
+  default     = "NetworkTags"
+  nullable    = false
+}
+
 variable "subnet_ids" {
-  description = "Private subnet IDs the rotation function runs in. They must reach the Secrets Manager API through a VPC endpoint or NAT; the root module uses the subnets tagged nonroutable."
+  description = "Subnet IDs for the rotation function. Empty uses the VPC's subnets tagged <networktags_name> = \"nonroutable\". They must reach the AWS APIs the module needs through VPC endpoints or NAT."
   type        = list(string)
+  default     = []
+  nullable    = false
 }
 
 variable "vpc_id" {
-  description = "ID of the VPC containing the subnets"
+  description = "VPC ID. Empty uses the VPC tagged <networktags_name> = \"standard\", or the VPC of subnet_ids when given."
   type        = string
+  default     = ""
+  nullable    = false
 }
 
 

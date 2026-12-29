@@ -1,7 +1,7 @@
 # Terraform Brockhoff Module Makefile
 # Optimized for AI agents to reduce LLM calls and token usage
 
-.PHONY: help validate test clean format docs all status pre-commit lint check plan-examples destroy-examples test-unit test-proxy test-password-rotator test-cdc-external test-cdc-dms test-cdc-debezium
+.PHONY: help validate test clean format docs all status pre-commit lint check plan-examples destroy-examples test-unit test-proxy test-password-rotator test-cdc-external test-cdc-dms test-cdc-debezium test-schema-migrations test-runner lint-runner
 
 # Default target
 .DEFAULT_GOAL := help
@@ -44,13 +44,15 @@ check: ## Run Terraform validation on all modules and examples
 	@terraform fmt -check -recursive || (echo "$(RED)✗ Code formatting issues found$(RESET)" && exit 1)
 	@echo "$(GREEN)✓ Code formatting OK$(RESET)"
 	@for dir in modules/*/; do \
-		if [ -f "$$dir/main.tf" ] || [ -f "$$dir/variables.tf" ] || [ -f "$$dir/outputs.tf" ]; then \
+		if grep -qs configuration_aliases "$$dir/versions.tf"; then \
+			echo "$(YELLOW)Skipping $$dir (needs an aliased provider; validated through test/fixtures)$(RESET)"; \
+		elif [ -f "$$dir/main.tf" ] || [ -f "$$dir/variables.tf" ] || [ -f "$$dir/outputs.tf" ]; then \
 			echo "$(CYAN)Validating $$dir...$(RESET)"; \
 			(cd "$$dir" && terraform init -backend=false && terraform validate) || exit 1; \
 			echo "$(GREEN)✓ $$dir validation passed$(RESET)"; \
 		fi; \
 	done
-	@for dir in examples/*/; do \
+	@for dir in examples/*/ test/fixtures/*/; do \
 		echo "$(CYAN)Validating $$dir...$(RESET)"; \
 		(cd "$$dir" && terraform init -backend=false && terraform validate) || exit 1; \
 		echo "$(GREEN)✓ $$dir validation passed$(RESET)"; \
@@ -69,6 +71,20 @@ lint: ## Run TFLint on all Terraform files
 	else \
 		echo "$(YELLOW)⚠ TFLint not installed, skipping$(RESET)"; \
 	fi
+	@$(MAKE) lint-runner
+
+lint-runner: ## Lint the migration runner scripts and workflows (shellcheck, actionlint, hadolint if installed)
+	@echo "$(CYAN)Linting the migration runner...$(RESET)"
+	@if command -v shellcheck >/dev/null 2>&1; then \
+		shellcheck -s sh modules/schema-migrations/runner/migrate modules/schema-migrations/runner/test/*.sh; \
+	else echo "$(YELLOW)⚠ shellcheck not installed, skipping$(RESET)"; fi
+	@if command -v actionlint >/dev/null 2>&1; then \
+		actionlint .github/workflows/*.yml examples/schema-migrations/caller-workflow.yml; \
+	else echo "$(YELLOW)⚠ actionlint not installed, skipping$(RESET)"; fi
+	@if command -v hadolint >/dev/null 2>&1; then \
+		hadolint modules/schema-migrations/runner/Dockerfile; \
+	else echo "$(YELLOW)⚠ hadolint not installed, skipping$(RESET)"; fi
+	@echo "$(GREEN)✓ Runner lint passed$(RESET)"
 
 ##@ Testing
 test-unit: check-aws ## Run terraform tests in tests/ against real providers (needs an AWS session)
@@ -120,6 +136,16 @@ test-cdc-debezium: check-aws ## Run only cdc-debezium example test
 	@echo "$(CYAN)Running cdc-debezium test...$(RESET)"
 	@cd test && go test -v -timeout 15m -run TestTerraformCdcDebeziumExample
 	@echo "$(GREEN)✓ CDC Debezium test passed$(RESET)"
+
+test-schema-migrations: check-aws ## Run the schema-migrations plan tests (fixtures, example, root unchanged)
+	@echo "$(CYAN)Running schema-migrations tests...$(RESET)"
+	@cd test && go test -v -timeout 20m -run 'SchemaMigrations|TestRootUnchanged'
+	@echo "$(GREEN)✓ Schema-migrations tests passed$(RESET)"
+
+test-runner: ## Run the migration runner against PostgreSQL 17 in containers (ENGINE=docker|container)
+	@echo "$(CYAN)Running migration runner tests...$(RESET)"
+	@modules/schema-migrations/runner/test/run.sh
+	@echo "$(GREEN)✓ Runner tests passed$(RESET)"
 
 test-enabled-false: check-aws ## Run only enabled=false test
 	@echo "$(CYAN)Running enabled=false test...$(RESET)"

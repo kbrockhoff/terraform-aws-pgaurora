@@ -1,0 +1,363 @@
+# Reusable workflow: runs schema migrations for one modules/schema-migrations instance.
+#
+# Callers pin it to a release tag of this repository (the pipeline role trusts only released tags):
+#   uses: kbrockhoff/terraform-aws-pgaurora/.github/workflows/schema-migrations.yml@vX.Y.Z
+# See examples/schema-migrations/caller-workflow.yml and specs/003-schema-migrations/modules.md section 2.
+#
+# The job runs in the caller's GitHub environment (approval gates apply), uploads a checksummed bundle,
+# starts the runner task in the database's VPC, waits for it, and reports the result. No credential
+# reaches the runner from here; the task connects with its own IAM role.
+
+name: Schema migrations
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment the job runs in (its protection rules gate the run)
+        type: string
+        required: true
+      # The next three default to the environment's variables AWS_REGION, MIGRATIONS_ROLE_ARN and
+      # MIGRATIONS_CONFIG_PARAMETER, read inside this job once the environment is selected (a caller job
+      # without an environment cannot read environment variables)
+      aws-region:
+        description: AWS region of the database; empty reads the environment variable AWS_REGION
+        type: string
+        default: ""
+      role-arn:
+        description: Pipeline role ARN (submodule output pipeline_role_arn); empty reads MIGRATIONS_ROLE_ARN
+        type: string
+        default: ""
+      config-parameter:
+        description: SSM parameter name with the run configuration (submodule output config_parameter_name); empty reads MIGRATIONS_CONFIG_PARAMETER
+        type: string
+        default: ""
+      mode:
+        description: plan, validate, apply, plan-validate, plan-apply, repair or drift
+        type: string
+        required: true
+      migrations-path:
+        description: Directory of migration files in the caller's repository
+        type: string
+        default: db/migrations
+      bundle-artifact:
+        description: Name of an actions artifact holding bundle.tgz and bundle.tgz.sha256; empty builds the bundle from migrations-path
+        type: string
+        default: ""
+      comment-on-pr:
+        description: Add or update a pull request comment with the result
+        type: boolean
+        default: true
+      timeout-minutes:
+        description: Job timeout; the task is stopped 5 minutes before it (counted from the job's start)
+        type: number
+        default: 75
+    outputs:
+      status:
+        description: Final run status (ok, failed, lock_timeout, bundle_rejected, destructive_blocked, drift)
+        value: ${{ jobs.migrate.outputs.status }}
+      version-before:
+        description: Schema version before the run
+        value: ${{ jobs.migrate.outputs.version-before }}
+      version-after:
+        description: Schema version after the run
+        value: ${{ jobs.migrate.outputs.version-after }}
+      result-uri:
+        description: S3 URI of the last run's result.json
+        value: ${{ jobs.migrate.outputs.result-uri }}
+      bundle-sha256:
+        description: SHA-256 of the bundle that ran
+        value: ${{ jobs.migrate.outputs.bundle-sha256 }}
+
+permissions: {}
+
+jobs:
+  migrate:
+    name: ${{ inputs.mode }} (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    concurrency:
+      # Environment variables are not readable here, so the group is per environment (one instance per
+      # environment) unless the caller passes config-parameter
+      group: schema-migrations-${{ github.repository }}-${{ inputs.environment }}-${{ inputs.config-parameter }}
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+    outputs:
+      status: ${{ steps.run.outputs.status }}
+      version-before: ${{ steps.run.outputs.version-before }}
+      version-after: ${{ steps.run.outputs.version-after }}
+      result-uri: ${{ steps.run.outputs.result-uri }}
+      bundle-sha256: ${{ steps.bundle.outputs.sha256 }}
+    env:
+      MODE_INPUT: ${{ inputs.mode }}
+      MIGRATIONS_PATH: ${{ inputs.migrations-path }}
+      BUNDLE_ARTIFACT: ${{ inputs.bundle-artifact }}
+      TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+    steps:
+      - name: Check inputs
+        id: inputs
+        env:
+          AWS_REGION_IN: ${{ inputs.aws-region || vars.AWS_REGION }}
+          ROLE_ARN_IN: ${{ inputs.role-arn || vars.MIGRATIONS_ROLE_ARN }}
+          CONFIG_PARAMETER_IN: ${{ inputs.config-parameter || vars.MIGRATIONS_CONFIG_PARAMETER }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -eu
+          # The task is stopped 5 minutes before the job timeout, counted from here (the job's first step)
+          job_deadline=$(( $(date +%s) + (TIMEOUT_MINUTES - 5) * 60 ))
+          for v in AWS_REGION_IN ROLE_ARN_IN CONFIG_PARAMETER_IN; do
+            if [ -z "${!v}" ]; then
+              echo "::error::${v%_IN} is empty: pass the input or set the variable in the '$ENVIRONMENT' environment"
+              exit 1
+            fi
+          done
+          case "$MODE_INPUT" in
+            plan | validate | apply | repair | drift) modes="$MODE_INPUT" ;;
+            plan-validate) modes="plan validate" ;;
+            plan-apply) modes="plan apply" ;;
+            *) echo "::error::mode must be plan, validate, apply, plan-validate, plan-apply, repair or drift"; exit 1 ;;
+          esac
+          if [ "$TIMEOUT_MINUTES" -lt 15 ]; then echo "::error::timeout-minutes must be at least 15"; exit 1; fi
+          WORK="$RUNNER_TEMP/schema-migrations"
+          mkdir -p "$WORK"
+          {
+            echo "WORK=$WORK"
+            echo "JOB_DEADLINE=$job_deadline"
+            echo "CONFIG_PARAMETER=$CONFIG_PARAMETER_IN"
+          } >> "$GITHUB_ENV"
+          {
+            echo "aws-region=$AWS_REGION_IN"
+            echo "role-arn=$ROLE_ARN_IN"
+            echo "modes=$modes"
+            echo "session-seconds=$(( (TIMEOUT_MINUTES + 10) * 60 ))"
+            echo "needs-bundle=$([ "$MODE_INPUT" = drift ] && echo false || echo true)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out
+        if: inputs.bundle-artifact == '' && steps.inputs.outputs.needs-bundle == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download bundle
+        if: inputs.bundle-artifact != '' && steps.inputs.outputs.needs-bundle == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.bundle-artifact }}
+          path: ${{ runner.temp }}/schema-migrations/artifact
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ steps.inputs.outputs.role-arn }}
+          aws-region: ${{ steps.inputs.outputs.aws-region }}
+          role-duration-seconds: ${{ steps.inputs.outputs.session-seconds }}
+          role-session-name: schema-migrations-${{ github.run_id }}
+
+      - name: Read run configuration
+        id: config
+        run: |
+          set -eu
+          aws ssm get-parameter --name "$CONFIG_PARAMETER" --query Parameter.Value --output text > "$WORK/config.json"
+          if [ "$(jq -r .schema_version "$WORK/config.json")" != 1 ]; then
+            echo "::error::$CONFIG_PARAMETER has an unknown schema_version; update the workflow to the module's release"
+            exit 1
+          fi
+          jq -r '"Instance \(.instance): cluster \(.cluster_arn), task family \(.task_family), bucket \(.bucket)"' "$WORK/config.json"
+          if [[ "$MODE_INPUT" == *validate* ]] && [ "$(jq -r .validate_allowed "$WORK/config.json")" != true ]; then
+            echo "::error::validate is disabled for this instance (execution.allow_validate = false)"
+            exit 1
+          fi
+
+      - name: Build and check the bundle
+        id: bundle
+        if: steps.inputs.outputs.needs-bundle == 'true'
+        run: |
+          set -eu
+          allowed='^(V[0-9][0-9._]*__[A-Za-z0-9_.-]+\.sql|R__[A-Za-z0-9_.-]+\.sql|(V[0-9][0-9._]*|R)__[A-Za-z0-9_.-]+\.sql\.conf)$'
+          if [ -n "$BUNDLE_ARTIFACT" ]; then
+            bundle="$WORK/artifact/bundle.tgz"
+            [ -f "$bundle" ] && [ -f "$bundle.sha256" ] || { echo "::error::artifact must hold bundle.tgz and bundle.tgz.sha256"; exit 1; }
+            sha=$(sha256sum "$bundle" | cut -d' ' -f1)
+            if [ "$sha" != "$(cut -d' ' -f1 "$bundle.sha256")" ]; then echo "::error::bundle.tgz does not match bundle.tgz.sha256"; exit 1; fi
+            tar -tzf "$bundle" | sed 's#^\./##' | grep -v '^$' | while IFS= read -r name; do
+              [[ "$name" =~ $allowed ]] || { echo "::error::bundle entry '$name' is not allowed"; exit 1; }
+            done
+          else
+            [ -d "$MIGRATIONS_PATH" ] || { echo "::error::migrations-path '$MIGRATIONS_PATH' does not exist"; exit 1; }
+            find "$MIGRATIONS_PATH" -mindepth 1 | while IFS= read -r p; do
+              name=${p#"$MIGRATIONS_PATH"/}
+              if [ -d "$p" ] || [ -L "$p" ] || ! [[ "$name" =~ $allowed ]]; then
+                echo "::error file=$p::only V<version>__<name>.sql, R__<name>.sql and .sql.conf files are allowed at the top of $MIGRATIONS_PATH"
+                exit 1
+              fi
+            done
+            bundle="$WORK/bundle.tgz"
+            # Deterministic: the same files give the same SHA-256 on every runner
+            tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=a+rX,u+w,go-w \
+              -C "$MIGRATIONS_PATH" -cf - . | gzip -n -9 > "$bundle"
+            sha=$(sha256sum "$bundle" | cut -d' ' -f1)
+          fi
+          count=$(tar -tzf "$bundle" | grep -c '\.sql$' || true)
+          echo "Bundle: $count SQL files, sha256 $sha"
+          {
+            echo "path=$bundle"
+            echo "sha256=$sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload the bundle
+        id: upload
+        if: steps.inputs.outputs.needs-bundle == 'true'
+        env:
+          BUNDLE_PATH: ${{ steps.bundle.outputs.path }}
+          BUNDLE_SHA256: ${{ steps.bundle.outputs.sha256 }}
+          GIT_COMMIT: ${{ github.sha }}
+        run: |
+          set -eu
+          bucket=$(jq -r .bucket "$WORK/config.json")
+          key="bundles/$GIT_COMMIT/$BUNDLE_SHA256.tar.gz"
+          b64=$(printf '%s' "$BUNDLE_SHA256" | xxd -r -p | base64 -w0)
+          aws s3api put-object --bucket "$bucket" --key "$key" --body "$BUNDLE_PATH" \
+            --checksum-algorithm SHA256 --checksum-sha256 "$b64" --content-type application/gzip --output json > /dev/null
+          echo "Uploaded s3://$bucket/$key"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
+      - name: Run migrations
+        id: run
+        env:
+          MODES: ${{ steps.inputs.outputs.modes }}
+          BUNDLE_KEY: ${{ steps.upload.outputs.key }}
+          BUNDLE_SHA256: ${{ steps.bundle.outputs.sha256 }}
+          GIT_COMMIT: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -eu
+          cfg="$WORK/config.json"
+          cluster=$(jq -r .cluster_arn "$cfg")
+          family=$(jq -r .task_family "$cfg")
+          container=$(jq -r .container_name "$cfg")
+          bucket=$(jq -r .bucket "$cfg")
+          netcfg=$(jq -c '{awsvpcConfiguration: {subnets: .subnet_ids, securityGroups: [.security_group_id], assignPublicIp: "DISABLED"}}' "$cfg")
+          deadline=$JOB_DEADLINE
+          : > "$WORK/summary.md"
+          status=ok
+
+          # run_task <mode> <run id>: start one runner task and print its ARN
+          run_task() {
+            overrides=$(jq -cn --arg c "$container" --arg mode "$1" --arg run_id "$2" \
+              --arg key "$BUNDLE_KEY" --arg sha "$BUNDLE_SHA256" --arg commit "$GIT_COMMIT" \
+              --arg actor "$ACTOR" --arg url "$RUN_URL" '
+              {containerOverrides: [{name: $c, environment: ([
+                {name: "MODE", value: $mode}, {name: "RUN_ID", value: $run_id},
+                {name: "BUNDLE_KEY", value: $key}, {name: "BUNDLE_SHA256", value: $sha},
+                {name: "GIT_COMMIT", value: $commit}, {name: "ACTOR", value: $actor},
+                {name: "RUN_URL", value: $url}] | map(select(.value != "")))}]}')
+            aws ecs run-task --cluster "$cluster" --task-definition "$family" --launch-type FARGATE \
+              --count 1 --no-enable-execute-command --network-configuration "$netcfg" \
+              --overrides "$overrides" --started-by "gh-$GH_RUN_ID" --propagate-tags TASK_DEFINITION \
+              --query 'tasks[0].taskArn' --output text
+          }
+
+          for mode in $MODES; do
+            run_id="gh-$GH_RUN_ID-$GH_RUN_ATTEMPT-$mode"
+            echo "::group::$mode ($run_id)"
+            task=$(run_task "$mode" "$run_id")
+            if [ -z "$task" ] || [ "$task" = None ]; then echo "::error::the runner task did not start"; exit 1; fi
+            echo "Started $task"
+            # Stopped by the cleanup step if this step fails or the workflow is cancelled while it runs
+            printf '%s\n' "$task" > "$WORK/active-task"
+            last=""
+            while :; do
+              state=$(aws ecs describe-tasks --cluster "$cluster" --tasks "$task" --query 'tasks[0].lastStatus' --output text)
+              [ "$state" != "$last" ] && echo "$(date -u +%H:%M:%S) $state" && last=$state
+              [ "$state" = STOPPED ] && break
+              if [ "$(date +%s)" -ge "$deadline" ]; then
+                echo "::warning::stopping the task: the job timeout is near"
+                aws ecs stop-task --cluster "$cluster" --task "$task" --reason "schema-migrations workflow timeout" --output json > /dev/null
+                deadline=$(( $(date +%s) + 180 ))
+              fi
+              sleep 10
+            done
+            rm -f "$WORK/active-task"
+            aws ecs describe-tasks --cluster "$cluster" --tasks "$task" \
+              --query 'tasks[0].{stopped: stoppedReason, exit: containers[0].exitCode, reason: containers[0].reason}' --output json \
+              | tee "$WORK/$mode-task.json"
+            exit_code=$(jq -r '.exit // "none"' "$WORK/$mode-task.json")
+            echo "::endgroup::"
+
+            result="$WORK/$mode-result.json"
+            if aws s3api get-object --bucket "$bucket" --key "runs/$run_id/result.json" "$result" --output json > /dev/null 2>&1; then
+              aws s3api get-object --bucket "$bucket" --key "runs/$run_id/summary.md" "$WORK/$mode-summary.md" --output json > /dev/null 2>&1 \
+                || echo "(no summary)" > "$WORK/$mode-summary.md"
+              status=$(jq -r .status "$result")
+              # A result.json reporting ok counts only if the runner also exited 0 (an old result, a crash
+              # after the upload or a stopped task must not pass)
+              if [ "$status" = ok ] && [ "$exit_code" != 0 ]; then
+                echo "::error::the runner reported ok but exited with code $exit_code"
+                status=failed
+              fi
+            else
+              status=failed
+              printf "### Schema migrations: \`%s\` failed\n\nThe runner stopped without writing a result. See the run log group.\n" "$mode" > "$WORK/$mode-summary.md"
+              jq -n --arg m "$mode" '{status: "failed", mode: $m}' > "$result"
+            fi
+            cat "$WORK/$mode-summary.md" >> "$WORK/summary.md"
+            printf '\n' >> "$WORK/summary.md"
+            {
+              echo "status=$status"
+              echo "version-before=$(jq -r '.version_before // ""' "$result")"
+              echo "version-after=$(jq -r '.version_after // ""' "$result")"
+              echo "result-uri=s3://$bucket/runs/$run_id/result.json"
+            } >> "$GITHUB_OUTPUT"
+            echo "$mode: $status"
+            [ "$status" = ok ] || break
+          done
+          cat "$WORK/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop the runner task
+        if: always() && steps.run.outcome != 'success' && steps.run.outcome != 'skipped'
+        run: |
+          set -eu
+          [ -s "$WORK/active-task" ] || exit 0
+          task=$(cat "$WORK/active-task")
+          cluster=$(jq -r .cluster_arn "$WORK/config.json")
+          echo "Stopping $task (the run step did not finish)"
+          aws ecs stop-task --cluster "$cluster" --task "$task" --reason "schema-migrations workflow failed or was cancelled" \
+            --output json > /dev/null
+
+      - name: Comment on the pull request
+        if: always() && inputs.comment-on-pr && github.event_name == 'pull_request' && steps.run.outputs.status != ''
+        # Pull requests from forks get a read-only token; the job summary still has the result
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -eu
+          marker="<!-- pgaurora-schema-migrations:$CONFIG_PARAMETER -->"
+          { echo "$marker"; echo "_Environment: \`$ENVIRONMENT\`_"; echo; cat "$WORK/summary.md"; } > "$WORK/comment.md"
+          existing=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
+            --jq "[.[] | select(.body | startswith(\"$marker\")) | .id] | first // empty")
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$existing" -F "body=@$WORK/comment.md" > /dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" -F "body=@$WORK/comment.md" > /dev/null
+          fi
+
+      - name: Check the result
+        env:
+          STATUS: ${{ steps.run.outputs.status }}
+        run: |
+          if [ "$STATUS" != ok ]; then
+            echo "::error::schema migrations finished with status '$STATUS'"
+            exit 1
+          fi

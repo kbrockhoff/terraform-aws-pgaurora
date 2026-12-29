@@ -1,6 +1,7 @@
 # Plan-only Terratest fixture: modules/cdc-dms called on its own, outside the root module.
 # The source cluster, KMS key and table bucket are placeholder ARNs in the caller's account, so this
-# configuration is planned, never applied. The network is real: the VPC of the database subnets, with the pipeline in its nonroutable subnets.
+# configuration is planned, never applied. The network is real and found by the module itself: the VPC tagged NetworkTags = standard and its
+# subnets tagged nonroutable.
 
 provider "aws" {}
 
@@ -9,34 +10,8 @@ provider "awscc" {}
 data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
-data "aws_subnets" "database" {
-  filter {
-    name   = "tag:NetworkTags"
-    values = ["database"]
-  }
-}
-
-data "aws_subnet" "database" {
-  for_each = toset(data.aws_subnets.database.ids)
-
-  id = each.value
-}
-
-data "aws_subnets" "nonroutable" {
-  filter {
-    name   = "vpc-id"
-    values = [local.vpc_id]
-  }
-
-  filter {
-    name   = "tag:NetworkTags"
-    values = ["nonroutable"]
-  }
-}
-
 locals {
   arn_suffix = "${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}"
-  vpc_id     = one(distinct([for s in data.aws_subnet.database : s.vpc_id]))
 }
 
 module "cdc_dms" {
@@ -51,10 +26,6 @@ module "cdc_dms" {
     cluster_security_group_id = "sg-0aaaaaaaaaaaaaaaa"
     secret_arn                = "arn:aws:secretsmanager:${local.arn_suffix}:secret:${var.name_prefix}/users/cdc_replicator-AbCdEf"
     database_name             = "app"
-  }
-  network = {
-    vpc_id     = local.vpc_id
-    subnet_ids = data.aws_subnets.nonroutable.ids
   }
   # The pipeline's security group is created, but no rule is added to the placeholder cluster group
   cluster_ingress = false

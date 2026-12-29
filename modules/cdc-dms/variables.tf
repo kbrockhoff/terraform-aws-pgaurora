@@ -71,17 +71,21 @@ variable "source_database" {
   })
 }
 
-variable "network" {
-  description = "VPC and private subnets the replication instance runs in. The module creates no VPC endpoints: the subnets must reach Secrets Manager and Kinesis through the VPC's own endpoints or NAT."
-  type = object({
-    vpc_id     = string
-    subnet_ids = list(string)
-  })
+variable "networktags_name" {
+  description = "Name of the network tags key: the VPC is found by the value 'standard', subnets by 'nonroutable'"
+  type        = string
+  default     = "NetworkTags"
+  nullable    = false
+}
 
-  validation {
-    condition     = length(var.network.subnet_ids) >= 2
-    error_message = "network.subnet_ids must list at least 2 subnets in different Availability Zones."
-  }
+variable "network" {
+  description = "VPC and private subnets the replication instance runs in. Defaults: the VPC tagged <networktags_name> = standard and its subnets tagged nonroutable; vpc_id and subnet_ids override them. The module creates no VPC endpoints: the subnets must reach Secrets Manager and Kinesis through the VPC's own endpoints or NAT."
+  type = object({
+    vpc_id     = optional(string, "")
+    subnet_ids = optional(list(string), [])
+  })
+  default  = {}
+  nullable = false
 }
 
 variable "cluster_ingress" {

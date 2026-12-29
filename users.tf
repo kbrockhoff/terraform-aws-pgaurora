@@ -105,6 +105,7 @@ module "password_rotator" {
   name_prefix                       = local.name_prefix
   subnet_ids                        = local.client_subnet_ids
   vpc_id                            = local.vpc_id
+  networktags_name                  = var.networktags_name
   cluster_security_group_id         = var.enabled ? aws_security_group.cluster[0].id : ""
   db_port                           = local.db_port
   master_secret_arn                 = var.enabled ? aws_rds_cluster.main[0].master_user_secret[0].secret_arn : ""
