@@ -1,0 +1,108 @@
+# Example caller workflow for an application repository. Copy it to .github/workflows/ in that
+# repository and set, per GitHub environment (development, uat, production), these variables:
+#   MIGRATIONS_ROLE_ARN          submodule output pipeline_role_arn
+#   MIGRATIONS_CONFIG_PARAMETER  submodule output config_parameter_name
+#   AWS_REGION                   region of the database
+# They are not secrets. Add required reviewers to the uat and production environments.
+#
+# Never trigger migrations from pull_request_target: it runs pull request code with the base
+# repository's permissions and environments.
+
+name: Database migrations
+
+on:
+  pull_request:
+    paths:
+      - db/migrations/**
+  push:
+    branches: [main]
+    paths:
+      - db/migrations/**
+
+permissions: {}
+
+jobs:
+  # Pull requests: list pending migrations and run them in a transaction that is rolled back
+  validate:
+    if: github.event_name == 'pull_request'
+    # Pin to your module release (the pipeline role trusts only released tags of the shared workflow)
+    uses: kbrockhoff/terraform-aws-pgaurora/.github/workflows/schema-migrations.yml@v0.0.0 # zizmor: ignore[unpinned-uses] the role trusts job_workflow_ref refs/tags/v*, not a SHA
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+    with:
+      environment: development
+      aws-region: ${{ vars.AWS_REGION }}
+      role-arn: ${{ vars.MIGRATIONS_ROLE_ARN }}
+      config-parameter: ${{ vars.MIGRATIONS_CONFIG_PARAMETER }}
+      mode: plan-validate
+
+  # main: one bundle, promoted through the environments in order
+  bundle:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the bundle
+        run: |
+          set -eu
+          mkdir -p bundle
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=a+rX,u+w,go-w \
+            -C db/migrations -cf - . | gzip -n -9 > bundle/bundle.tgz
+          (cd bundle && sha256sum bundle.tgz > bundle.tgz.sha256)
+          cat bundle/bundle.tgz.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: migrations-bundle
+          path: bundle/
+          retention-days: 30
+
+  development:
+    needs: bundle
+    uses: kbrockhoff/terraform-aws-pgaurora/.github/workflows/schema-migrations.yml@v0.0.0 # zizmor: ignore[unpinned-uses] the role trusts job_workflow_ref refs/tags/v*, not a SHA
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+    with:
+      environment: development
+      aws-region: ${{ vars.AWS_REGION }}
+      role-arn: ${{ vars.MIGRATIONS_ROLE_ARN }}
+      config-parameter: ${{ vars.MIGRATIONS_CONFIG_PARAMETER }}
+      mode: plan-apply
+      bundle-artifact: migrations-bundle
+
+  uat:
+    needs: development
+    uses: kbrockhoff/terraform-aws-pgaurora/.github/workflows/schema-migrations.yml@v0.0.0 # zizmor: ignore[unpinned-uses] the role trusts job_workflow_ref refs/tags/v*, not a SHA
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+    with:
+      environment: uat
+      aws-region: ${{ vars.AWS_REGION }}
+      role-arn: ${{ vars.MIGRATIONS_ROLE_ARN }}
+      config-parameter: ${{ vars.MIGRATIONS_CONFIG_PARAMETER }}
+      mode: plan-apply
+      bundle-artifact: migrations-bundle
+
+  production:
+    needs: uat
+    uses: kbrockhoff/terraform-aws-pgaurora/.github/workflows/schema-migrations.yml@v0.0.0 # zizmor: ignore[unpinned-uses] the role trusts job_workflow_ref refs/tags/v*, not a SHA
+    permissions:
+      id-token: write
+      contents: read
+      pull-requests: write
+    with:
+      environment: production
+      aws-region: ${{ vars.AWS_REGION }}
+      role-arn: ${{ vars.MIGRATIONS_ROLE_ARN }}
+      config-parameter: ${{ vars.MIGRATIONS_CONFIG_PARAMETER }}
+      mode: plan-apply
+      bundle-artifact: migrations-bundle

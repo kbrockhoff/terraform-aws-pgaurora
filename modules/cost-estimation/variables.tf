@@ -325,3 +325,36 @@ variable "s3tables_storage_gb" {
     error_message = "s3tables_storage_gb must be zero or positive."
   }
 }
+
+variable "s3_storage_gb" {
+  description = "GB stored in S3 Standard (for example schema migration bundles, results and snapshots)"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.s3_storage_gb >= 0
+    error_message = "s3_storage_gb must be zero or positive."
+  }
+}
+
+variable "ecr_storage_gb" {
+  description = "GB stored in private ECR repositories (for example cached runner images)"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.ecr_storage_gb >= 0
+    error_message = "ecr_storage_gb must be zero or positive."
+  }
+}
+
+variable "scheduler_invocations" {
+  description = "EventBridge Scheduler invocations per month, priced at the list rate beyond the account-wide free tier"
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.scheduler_invocations >= 0
+    error_message = "scheduler_invocations must be zero or positive."
+  }
+}

@@ -212,7 +212,7 @@ The workflow uses no third-party actions beyond `actions/checkout`, `actions/upl
 7 configuration error.
 
 **Files written**: `runs/<RUN_ID>/result.json`, `runs/<RUN_ID>/summary.md`,
-`snapshots/<RUN_ID>/schema.sql` and `snapshots/latest.sql` (apply only).
+`snapshots/runs/<RUN_ID>/schema.sql` and `snapshots/latest.sql` (apply only).
 
 **Runner tests** (`make test-runner`: docker compose with `postgres:17` and the image under test, plus
 bats):

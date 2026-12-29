@@ -566,3 +566,47 @@ data "aws_pricing_product" "s3tables_storage" {
     value = var.region
   }
 }
+
+# S3 Standard storage (GB-month); the filters return one product in every region
+data "aws_pricing_product" "s3_storage" {
+  count = local.pricing_enabled && var.s3_storage_gb > 0 ? 1 : 0
+
+  service_code = "AmazonS3"
+
+  filters {
+    field = "productFamily"
+    value = "Storage"
+  }
+
+  filters {
+    field = "volumeType"
+    value = "Standard"
+  }
+
+  filters {
+    field = "storageClass"
+    value = "General Purpose"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}
+
+# ECR private repository storage (GB-month)
+data "aws_pricing_product" "ecr_storage" {
+  count = local.pricing_enabled && var.ecr_storage_gb > 0 ? 1 : 0
+
+  service_code = "AmazonECR"
+
+  filters {
+    field = "storageType"
+    value = "S3"
+  }
+
+  filters {
+    field = "regionCode"
+    value = var.region
+  }
+}

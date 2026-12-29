@@ -25,10 +25,13 @@ consistent naming and tagging.
   TLS required (`rds.force_ssl = 1`); no ingress unless you list consumers; optional pgAudit logging.
 - **Observability**: postgresql log export, Enhanced Monitoring, Performance Insights, metric alarms and
   availability notifications (failover, failure, maintenance, recovery).
+- **GitOps schema migrations**: SQL migration files in your application repository, planned and validated
+  on pull requests and applied through each environment's approval gate by a shared GitHub workflow
+  ([`modules/schema-migrations`](modules/schema-migrations)).
 - **Submodules**: [`modules/proxy`](modules/proxy) (RDS Proxy, IAM auth),
   [`modules/password-rotator`](modules/password-rotator), [`modules/cdc-dms`](modules/cdc-dms),
-  [`modules/cdc-debezium`](modules/cdc-debezium), [`modules/deployer`](modules/deployer) (CI/CD
-  least-privilege policies) and `modules/cost-estimation`.
+  [`modules/cdc-debezium`](modules/cdc-debezium), [`modules/schema-migrations`](modules/schema-migrations),
+  [`modules/deployer`](modules/deployer) (CI/CD least-privilege policies) and `modules/cost-estimation`.
 
 ## Usage
 
@@ -93,8 +96,8 @@ module "db" {
 Grant each IAM user's role `rds-db:connect` on the ARN in `app_user_connect_arns` or
 `human_user_connect_arns`, then connect with a token from `aws rds generate-db-auth-token` over TLS.
 
-See [`examples/`](examples) for the defaults, complete, proxy, standalone password-rotator and snapshot-restore
-configurations.
+See [`examples/`](examples) for the defaults, complete, proxy, standalone password-rotator, snapshot-restore,
+CDC and schema-migrations configurations.
 
 ## Environment defaults
 
@@ -184,7 +187,31 @@ only when the statements change or the cluster is replaced. Requirements on that
 - a POSIX shell (`sh`). On Windows, use WSL or Git Bash.
 
 No network path to the database is needed. Additional statements are visible in plan output, so they must
-never contain credentials, and they must be safe to run more than once.
+never contain credentials, and they must be safe to run more than once. Keep the setup to roles, grants and
+extensions: put tables, indexes and other application schema in [migrations](#schema-migrations).
+
+## Schema migrations
+
+[`modules/schema-migrations`](modules/schema-migrations) adds versioned SQL migrations (Flyway) run from
+GitHub Actions: the shared workflow
+[`.github/workflows/schema-migrations.yml`](.github/workflows/schema-migrations.yml) runs `plan` and a
+rolled-back `validate` on pull requests, then `apply` in each environment after a merge, as a short ECS
+Fargate task inside the VPC that connects with IAM authentication. Every run is recorded in the database
+and the artifact bucket, and Production gets a failure alarm and an optional drift check.
+
+The root module is unchanged. Declare the migration role as an IAM read-write app user whose schemas
+include the history schema, and pass the cluster outputs to the submodule:
+
+```hcl
+users_config = {
+  app_users = {
+    schema_migrator = { access = "read_write", schemas = ["schema_migrations", "app"] }
+  }
+}
+```
+
+See [`examples/schema-migrations`](examples/schema-migrations), including the caller workflow for your
+application repository.
 
 ## Snapshot restore
 

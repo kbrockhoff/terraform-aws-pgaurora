@@ -46,6 +46,8 @@ locals {
     var.fargate_vcpu_hours > 0 ? { fargate_vcpu_hours = data.aws_pricing_product.fargate_vcpu_hours[0].result } : {},
     var.fargate_memory_gb_hours > 0 ? { fargate_memory_gb_hours = data.aws_pricing_product.fargate_memory_gb_hours[0].result } : {},
     var.s3tables_storage_gb > 0 ? { s3tables_storage = data.aws_pricing_product.s3tables_storage[0].result } : {},
+    var.s3_storage_gb > 0 ? { s3_storage = data.aws_pricing_product.s3_storage[0].result } : {},
+    var.ecr_storage_gb > 0 ? { ecr_storage = data.aws_pricing_product.ecr_storage[0].result } : {},
   ) : {}
 
   # us-east-1 on-demand prices in USD, used only when a result cannot be parsed
@@ -73,7 +75,12 @@ locals {
     fargate_vcpu_hours          = 0.03238    # per vCPU-hour, ARM64
     fargate_memory_gb_hours     = 0.00356    # per GB-hour, ARM64
     s3tables_storage            = 0.0265     # per GB-month, first tier
+    s3_storage                  = 0.023      # per GB-month, S3 Standard first tier
+    ecr_storage                 = 0.10       # per GB-month
   }
+
+  # EventBridge Scheduler has no Pricing API product; list price beyond the free tier
+  scheduler_invocation_price = 0.000001 # per invocation
 
   # Paid price tiers of each product's on-demand offer. $0 free tiers are account-wide,
   # so they are not credited to a single module.
@@ -127,6 +134,9 @@ locals {
     fargate_vcpu_hours          = var.fargate_vcpu_hours * local.unit_prices.fargate_vcpu_hours
     fargate_memory_gb_hours     = var.fargate_memory_gb_hours * local.unit_prices.fargate_memory_gb_hours
     s3tables_storage            = var.s3tables_storage_gb * local.unit_prices.s3tables_storage
+    s3_storage                  = var.s3_storage_gb * local.unit_prices.s3_storage
+    ecr_storage                 = var.ecr_storage_gb * local.unit_prices.ecr_storage
+    scheduler_invocations       = var.scheduler_invocations * local.scheduler_invocation_price
   }
 
   total_monthly_cost = sum(values(local.costs))

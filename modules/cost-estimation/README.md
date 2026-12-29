@@ -63,6 +63,12 @@ never fails the plan in a region that lacks the product (RDS Proxy is not offere
   `c6i` and `r6i` classes are not sold in some regions either. A lookup for such a region fails the plan,
   as would the resource.
 
+- Schema migrations (`modules/schema-migrations`): Fargate ARM64 vCPU and GB hours from runs per month,
+  minutes per run and the task size; S3 Standard storage for bundles and snapshots (0.1 GB); ECR storage
+  for the cached image (0.3 GB, only with the pull-through cache); log ingestion (0.02 GB); the failure
+  alarm; and EventBridge Scheduler invocations for the drift check (30 a month, under the free tier in
+  practice, priced at the list rate of USD 1 per million). S3 requests and the ECS cluster are not priced.
+
 The parent's usage assumptions (storage, I/O, serverless capacity, log volume, proxy) and their
 defaults are documented with `cost_estimation_config` in the parent README.
 
@@ -108,6 +114,7 @@ No resources.
 | <a name="input_dms_instance_hours"></a> [dms\_instance\_hours](#input\_dms\_instance\_hours) | DMS replication instance hours per month | `number` | `0` | no |
 | <a name="input_dms_multi_az"></a> [dms\_multi\_az](#input\_dms\_multi\_az) | Price the DMS replication instance and its storage as Multi-AZ | `bool` | `false` | no |
 | <a name="input_dms_storage_gb"></a> [dms\_storage\_gb](#input\_dms\_storage\_gb) | DMS replication instance allocated storage in GB | `number` | `0` | no |
+| <a name="input_ecr_storage_gb"></a> [ecr\_storage\_gb](#input\_ecr\_storage\_gb) | GB stored in private ECR repositories (for example cached runner images) | `number` | `0` | no |
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources | `bool` | `true` | no |
 | <a name="input_fargate_memory_gb_hours"></a> [fargate\_memory\_gb\_hours](#input\_fargate\_memory\_gb\_hours) | Fargate ARM64 memory GB-hours per month | `number` | `0` | no |
 | <a name="input_fargate_vcpu_hours"></a> [fargate\_vcpu\_hours](#input\_fargate\_vcpu\_hours) | Fargate ARM64 vCPU-hours per month | `number` | `0` | no |
@@ -120,7 +127,9 @@ No resources.
 | <a name="input_lambda_duration_gb_seconds"></a> [lambda\_duration\_gb\_seconds](#input\_lambda\_duration\_gb\_seconds) | Lambda duration per month in GB-seconds (memory in GB times seconds) | `number` | `0` | no |
 | <a name="input_lambda_requests"></a> [lambda\_requests](#input\_lambda\_requests) | Lambda invocations per month | `number` | `0` | no |
 | <a name="input_rds_proxy_monthly_hours"></a> [rds\_proxy\_monthly\_hours](#input\_rds\_proxy\_monthly\_hours) | Hours per month an RDS Proxy fronts the cluster, e.g. 730, or 0 for no proxy | `number` | `0` | no |
+| <a name="input_s3_storage_gb"></a> [s3\_storage\_gb](#input\_s3\_storage\_gb) | GB stored in S3 Standard (for example schema migration bundles, results and snapshots) | `number` | `0` | no |
 | <a name="input_s3tables_storage_gb"></a> [s3tables\_storage\_gb](#input\_s3tables\_storage\_gb) | GB stored in S3 Tables | `number` | `0` | no |
+| <a name="input_scheduler_invocations"></a> [scheduler\_invocations](#input\_scheduler\_invocations) | EventBridge Scheduler invocations per month, priced at the list rate beyond the account-wide free tier | `number` | `0` | no |
 | <a name="input_secretsmanager_secret_count"></a> [secretsmanager\_secret\_count](#input\_secretsmanager\_secret\_count) | Number of Secrets Manager secrets | `number` | `0` | no |
 | <a name="input_sns_requests"></a> [sns\_requests](#input\_sns\_requests) | SNS publish requests per month | `number` | `0` | no |
 

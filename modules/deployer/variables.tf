@@ -79,3 +79,9 @@ variable "cdc_table_bucket_arns" {
     error_message = "cdc_table_bucket_arns must be S3 table bucket ARNs."
   }
 }
+
+variable "schema_migrations_enabled" {
+  description = "Add the policy for modules/schema-migrations instances (named <name_prefix>-<instance>-migrate): ECS cluster and task definition, artifact bucket, roles, ECR pull-through cache, run configuration parameter, metric filters and the drift schedule. The security group, log group and alarm are covered by the network and main policies."
+  type        = bool
+  default     = false
+}

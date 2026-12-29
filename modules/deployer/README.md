@@ -43,6 +43,7 @@ Leave `iam_role_name` empty to only create the policies and attach `policy_arns`
 | `cdc-common` | With `cdc_modes` set: Kinesis streams and channels (through Cloud Control for `awscc`), the Glue schema registry, S3 Tables namespaces, dead-letter buckets, VPC endpoints and `/aws/cdc/<name_prefix>/*` log groups |
 | `cdc-dms` | With `cdc_modes` containing `dms`: the DMS instance, task, endpoints, certificate, subnet group, event subscriptions and their roles |
 | `cdc-debezium` | With `cdc_modes` containing `debezium`: the ECS cluster, service and task definitions, the ECR pull-through cache rule and creation template, the redeploy schedule, the task-failure rule and their roles |
+| `schema-migrations` | With `schema_migrations_enabled`: the [schema-migrations](../schema-migrations) submodule's ECS cluster and task definitions, ECR pull-through cache rule and creation template, artifact bucket, run configuration parameter, log groups and metric filters, the drift schedule and its roles |
 
 Pass `cdc_modes = [var.cdc_config.mode]` for the `dms` and `debezium` modes, and nothing for `none` or
 `external`, which need no permissions beyond the four base policies. With a pipeline the role holds 6
@@ -90,7 +91,11 @@ managed policies from this module (7 with both pipelines).
   the account and region when it is empty.
 - **DMS service roles**: `dms-vpc-role` and `dms-cloudwatch-logs-role` are account-wide names DMS requires.
   The pipeline can create them and attach only the two AWS-managed DMS policies to them.
-- **The CDC policies have not been verified with a live apply** as the deployer role yet; the base policies
+- **Schema migrations**: resources are named `<name_prefix>-*-migrate*` (any `instance_name`); the parameter
+  is under `/<name_prefix>/schema-migrations/` and the log group under
+  `/aws/rds/cluster/*/schema-migrations/*`. The pipeline can pass roles only to ECS tasks, EventBridge
+  Scheduler and ECR, and can create the ECS service-linked role.
+- **The CDC and schema-migrations policies have not been verified with a live apply** as the deployer role yet; the base policies
   below have.
 
 These policies were verified with a live apply and destroy as the deployer role, covering the root module
@@ -133,6 +138,7 @@ No modules.
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources. | `bool` | `true` | no |
 | <a name="input_iam_role_name"></a> [iam\_role\_name](#input\_iam\_role\_name) | Name of an existing IAM role to attach the policies to, typically the role\_name output of terraform-aws-cicdrole. Leave empty to only create the policies. | `string` | `""` | no |
 | <a name="input_partition"></a> [partition](#input\_partition) | AWS partition | `string` | `"aws"` | no |
+| <a name="input_schema_migrations_enabled"></a> [schema\_migrations\_enabled](#input\_schema\_migrations\_enabled) | Add the policy for modules/schema-migrations instances (named <name\_prefix>-<instance>-migrate): ECS cluster and task definition, artifact bucket, roles, ECR pull-through cache, run configuration parameter, metric filters and the drift schedule. The security group, log group and alarm are covered by the network and main policies. | `bool` | `false` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags/labels to apply to all resources. | `map(string)` | `{}` | no |
 | <a name="input_vpc_id"></a> [vpc\_id](#input\_vpc\_id) | ID of the VPC the parent module deploys the cluster into. Allows deleting the password rotator's lingering Lambda network interfaces in that VPC only; empty grants no network interface deletion. | `string` | `""` | no |
 

@@ -24,6 +24,13 @@ Provisions a productionized Amazon Aurora PostgreSQL cluster and associated reso
 - IAM authentication only (`default_auth_scheme = "IAM_AUTH"`, no `auth` blocks); password users connect directly to the cluster.
 - TLS required; optional `READ_ONLY` endpoint; its role allows only `rds-db:connect` on the listed users.
 
+### Schema migrations (`modules/schema-migrations`)
+- Not called by the root module (FR-001: root unchanged); used next to it, wired from root outputs. The migration role is an IAM `read_write` app user (`schema_migrator`) whose `schemas` include the history schema.
+- On-demand ECS Fargate ARM64 task running the runner image (`runner/`: Alpine, Flyway Community, psql/pg_dump 17, AWS CLI), pulled from ECR Public through a pull-through cache; image pinned by digest in `locals.tf` (`image_digest`, written by `.github/workflows/runner-image.yml`).
+- `runner/migrate` (POSIX sh) implements modes plan, validate, apply, repair and drift; exit codes 0/2/3/4/5/6/7 and the `MIGRATION_RESULT` log line are a contract with the metric filters and the shared workflow. Runner tests: `make test-runner` (docker or `ENGINE=container`).
+- The reusable workflow `.github/workflows/schema-migrations.yml` assumes the pipeline role (OIDC, trusted only for `job_workflow_ref` on release tags), uploads a deterministic bundle and runs the task. The caller template is `examples/schema-migrations/caller-workflow.yml`.
+- Uses the `aws.pricing` alias, so it validates only through `test/fixtures/schema-migrations-*`, not standalone.
+
 ### Deployer (`modules/deployer`)
 - Three least-privilege managed policies (`main`, `database`, `network`) for the CI/CD role from `terraform-aws-cicdrole`.
 

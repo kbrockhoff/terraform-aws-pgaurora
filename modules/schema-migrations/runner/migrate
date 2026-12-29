@@ -1,0 +1,755 @@
+#!/bin/sh
+# pgaurora schema-migration runner entrypoint.
+#
+# Contract: modules/schema-migrations/runner/README.md and specs/003-schema-migrations/modules.md section 3.
+# Modes: plan, validate, apply, repair, drift. Exit codes:
+#   0 ok, 2 failed, 3 lock timeout, 4 bundle rejected, 5 destructive blocked, 6 drift, 7 config error.
+#
+# This shell stays PID 1. Every tool (flyway, psql, pg_dump, aws) runs as a child process, never with
+# exec, so an out-of-memory kill of the JVM or a SIGTERM from StopTask still leaves this shell able to
+# report the result.
+
+set -eu
+umask 077
+
+LIB=${MIGRATE_LIB:-/usr/local/lib/migrate}
+WORK=${MIGRATE_WORK:-/tmp/work}
+CA_BUNDLE=${MIGRATE_CA_BUNDLE:-/etc/ssl/rds-global-bundle.pem}
+
+STATUS=running
+REASON=""
+EXIT_CODE=0
+ERROR_JSON=""
+VERSION_BEFORE=""
+VERSION_AFTER=""
+CHILD=""
+LOCK_PID=""
+WATCHDOG=""
+ROW_STARTED=false
+FINISHED=false
+STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+# ----
+# Logging and failure
+# ----
+
+log() {
+  printf '%s migrate[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${MODE:-?}" "$*" >&2
+}
+
+# fail <exit code> <status> <message> [reason]
+fail() {
+  EXIT_CODE=$1
+  STATUS=$2
+  REASON=${4:-$REASON}
+  if [ -z "$ERROR_JSON" ]; then
+    ERROR_JSON=$(jq -cn --arg m "$3" '{message: $m}')
+  fi
+  log "error: $3"
+  exit "$1"
+}
+
+# set_error <json object>: the first error wins
+set_error() {
+  if [ -z "$ERROR_JSON" ]; then ERROR_JSON=$1; fi
+}
+
+# ----
+# Child processes
+# ----
+
+# run_child <command...>: run one tool as a child of this shell and return its exit code
+run_child() {
+  "$@" &
+  CHILD=$!
+  rc=0
+  wait "$CHILD" || rc=$?
+  # A trapped signal interrupts wait; wait again so the child is reaped
+  if [ "$rc" -gt 128 ] && kill -0 "$CHILD" 2>/dev/null; then
+    wait "$CHILD" || rc=$?
+  fi
+  CHILD=""
+  return "$rc"
+}
+
+on_signal() {
+  if [ -n "$CHILD" ]; then kill -TERM "$CHILD" 2>/dev/null || true; fi
+  STATUS=failed
+  EXIT_CODE=2
+  REASON=${1:-terminated}
+  set_error "$(jq -cn --arg r "$REASON" '{message: ("run stopped: " + $r)}')"
+  log "received stop signal ($REASON)"
+  exit 2
+}
+
+# ----
+# Durations
+# ----
+
+# to_seconds 500ms|5s|15min|1h -> whole seconds (at least 1)
+to_seconds() {
+  case $1 in
+    *ms) n=${1%ms} u=ms ;;
+    *min) n=${1%min} u=min ;;
+    *s) n=${1%s} u=s ;;
+    *h) n=${1%h} u=h ;;
+    *) return 1 ;;
+  esac
+  case $n in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  case $u in
+    ms) s=$(( n / 1000 )) ;;
+    s) s=$n ;;
+    min) s=$(( n * 60 )) ;;
+    h) s=$(( n * 3600 )) ;;
+  esac
+  [ "$s" -ge 1 ] || s=1
+  echo "$s"
+}
+
+# ----
+# Configuration
+# ----
+
+check_config() {
+  missing=""
+  for v in MODE RUN_ID DB_HOST DB_PORT DB_NAME DB_USER AWS_REGION HISTORY_SCHEMA MANAGED_SCHEMAS \
+    LOCK_TIMEOUT STATEMENT_TIMEOUT QUEUE_TIMEOUT RUN_TIMEOUT ALLOW_VALIDATE DESTRUCTIVE_GATE OUT_OF_ORDER \
+    ARTIFACT_BUCKET INSTANCE_NAME; do
+    eval "val=\${$v:-}"
+    if [ -z "$val" ]; then missing="$missing $v"; fi
+  done
+  if [ -n "$missing" ]; then fail 7 failed "missing configuration:$missing" config; fi
+
+  case $MODE in
+    plan | validate | apply | repair | drift) ;;
+    *) fail 7 failed "unknown MODE '$MODE' (plan, validate, apply, repair or drift)" config ;;
+  esac
+  if [ "$MODE" != drift ] && { [ -z "${BUNDLE_KEY:-}" ] || [ -z "${BUNDLE_SHA256:-}" ]; }; then
+    fail 7 failed "BUNDLE_KEY and BUNDLE_SHA256 are required in mode $MODE" config
+  fi
+  if ! printf '%s' "$RUN_ID" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'; then
+    fail 7 failed "RUN_ID must be 1-128 characters of letters, digits, '.', '_', ':' or '-'" config
+  fi
+  if [ -n "${BUNDLE_SHA256:-}" ] && ! printf '%s' "$BUNDLE_SHA256" | grep -Eq '^[0-9a-f]{64}$'; then
+    fail 7 failed "BUNDLE_SHA256 must be 64 lowercase hex characters" config
+  fi
+  for s in "$HISTORY_SCHEMA" $(printf '%s' "$MANAGED_SCHEMAS" | tr ',' ' '); do
+    printf '%s' "$s" | grep -Eq '^[a-z_][a-z0-9_]{0,62}$' || fail 7 failed "invalid schema name '$s'" config
+  done
+  for d in LOCK_TIMEOUT STATEMENT_TIMEOUT QUEUE_TIMEOUT RUN_TIMEOUT; do
+    eval "val=\$$d"
+    to_seconds "$val" >/dev/null || fail 7 failed "$d '$val' must look like 5s, 15min or 1h" config
+  done
+
+  if [ -n "${MIGRATE_TEST_PASSWORD:-}${MIGRATE_TEST_S3_DIR:-}${MIGRATE_TEST_SSLMODE:-}" ] && [ "${MIGRATE_TEST_MODE:-}" != 1 ]; then
+    fail 7 failed "MIGRATE_TEST_* settings are refused unless MIGRATE_TEST_MODE=1" config
+  fi
+  if [ "${MIGRATE_TEST_MODE:-}" = 1 ]; then log "TEST MODE: IAM tokens, S3 and TLS may be stubbed"; fi
+}
+
+# ----
+# Artifact storage (S3, or a directory in test mode)
+# ----
+
+s3_get() { # <key> <file>
+  if [ -n "${MIGRATE_TEST_S3_DIR:-}" ]; then
+    cp "$MIGRATE_TEST_S3_DIR/$1" "$2"
+  else
+    run_child aws s3api get-object --bucket "$ARTIFACT_BUCKET" --key "$1" "$2" --output json >/dev/null
+  fi
+}
+
+s3_put() { # <file> <key> <content type>
+  if [ -n "${MIGRATE_TEST_S3_DIR:-}" ]; then
+    mkdir -p "$(dirname "$MIGRATE_TEST_S3_DIR/$2")"
+    cp "$1" "$MIGRATE_TEST_S3_DIR/$2"
+  else
+    run_child aws s3api put-object --bucket "$ARTIFACT_BUCKET" --key "$2" --body "$1" \
+      --content-type "$3" --checksum-algorithm SHA256 --output json >/dev/null
+  fi
+}
+
+# s3_checksum <key>: the object's base64 SHA-256 additional checksum, or empty
+s3_checksum() {
+  if [ -n "${MIGRATE_TEST_S3_DIR:-}" ]; then
+    cat "$MIGRATE_TEST_S3_DIR/$1.checksum" 2>/dev/null || true
+  else
+    run_child aws s3api head-object --bucket "$ARTIFACT_BUCKET" --key "$1" --checksum-mode ENABLED \
+      --query ChecksumSHA256 --output text 2>/dev/null || true
+  fi
+}
+
+# ----
+# Database connections (FR-018: IAM token, TLS verify-full)
+# ----
+
+token() {
+  if [ "${MIGRATE_TEST_MODE:-}" = 1 ] && [ -n "${MIGRATE_TEST_PASSWORD:-}" ]; then
+    PGPASSWORD=$MIGRATE_TEST_PASSWORD
+  else
+    PGPASSWORD=$(aws rds generate-db-auth-token --hostname "$DB_HOST" --port "$DB_PORT" \
+      --username "$DB_USER" --region "$AWS_REGION") || fail 2 failed "could not create a database auth token"
+  fi
+  FLYWAY_PASSWORD=$PGPASSWORD
+  export PGPASSWORD FLYWAY_PASSWORD
+}
+
+setup_connections() {
+  sslmode=verify-full
+  if [ "${MIGRATE_TEST_MODE:-}" = 1 ] && [ -n "${MIGRATE_TEST_SSLMODE:-}" ]; then sslmode=$MIGRATE_TEST_SSLMODE; fi
+
+  export PGHOST="$DB_HOST" PGPORT="$DB_PORT" PGDATABASE="$DB_NAME" PGUSER="$DB_USER"
+  export PGSSLMODE="$sslmode" PGSSLROOTCERT="$CA_BUNDLE" PGAPPNAME="pgaurora-migrate"
+  export PGCONNECT_TIMEOUT=15
+
+  FLYWAY_URL="jdbc:postgresql://$DB_HOST:$DB_PORT/$DB_NAME?sslmode=$sslmode&sslrootcert=$CA_BUNDLE&ApplicationName=pgaurora-migrate"
+  export FLYWAY_URL FLYWAY_USER="$DB_USER"
+  export FLYWAY_DEFAULT_SCHEMA="$HISTORY_SCHEMA" FLYWAY_SCHEMAS="$HISTORY_SCHEMA" FLYWAY_CREATE_SCHEMAS=false
+  export FLYWAY_VALIDATE_ON_MIGRATE=true FLYWAY_CLEAN_DISABLED=true FLYWAY_PLACEHOLDER_REPLACEMENT=false
+  export FLYWAY_POSTGRESQL_TRANSACTIONAL_LOCK=false FLYWAY_OUT_OF_ORDER="$OUT_OF_ORDER"
+  export FLYWAY_LOCATIONS="filesystem:$WORK/migrations,filesystem:$WORK/callbacks"
+  export FLYWAY_CONNECT_RETRIES=2 FLYWAY_TABLE=flyway_schema_history
+  if [ -n "${BASELINE_VERSION:-}" ]; then
+    export FLYWAY_BASELINE_ON_MIGRATE=true FLYWAY_BASELINE_VERSION="$BASELINE_VERSION"
+  fi
+  export REDGATE_DISABLE_TELEMETRY=true
+
+  # Session limits for every Flyway connection (initSql is gone in Flyway 13)
+  mkdir -p "$WORK/callbacks"
+  printf "SET lock_timeout = '%s';\nSET statement_timeout = '%s';\n" "$LOCK_TIMEOUT" "$STATEMENT_TIMEOUT" \
+    > "$WORK/callbacks/afterConnect.sql"
+  # Flyway sets search_path to the history schema; migrations resolve unqualified names in the managed
+  # schemas instead, the same as validate does
+  printf 'SET search_path = %s;\n' "$MANAGED_SCHEMAS" > "$WORK/callbacks/beforeEachMigrate.sql"
+}
+
+psql_q() { # psql with the runner's defaults; arguments are passed through
+  token
+  run_child psql -X -q -At -v ON_ERROR_STOP=1 -v schema="$HISTORY_SCHEMA" "$@"
+}
+
+flyway_json() { # <out file> <flyway args...>
+  out=$1
+  shift
+  token
+  rc=0
+  run_child flyway -outputType=json "$@" > "$out" 2> "$out.log" || rc=$?
+  return "$rc"
+}
+
+# ----
+# Run lock (FR-013): a psql coprocess holds a session advisory lock for the whole run
+# ----
+
+acquire_lock() {
+  wait_s=$(to_seconds "$QUEUE_TIMEOUT")
+  rm -f "$WORK/lock.in" "$WORK/lock.out"
+  mkfifo "$WORK/lock.in"
+  : > "$WORK/lock.out"
+  token
+  psql -X -q -At -v ON_ERROR_STOP=1 -v schema="$HISTORY_SCHEMA" -v wait_s="$wait_s" \
+    < "$WORK/lock.in" > "$WORK/lock.out" 2>&1 &
+  LOCK_PID=$!
+  exec 3> "$WORK/lock.in"
+  cat "$LIB/lock.sql" >&3
+
+  log "waiting for the migration lock (up to $QUEUE_TIMEOUT)"
+  while :; do
+    if grep -q '^LOCKED$' "$WORK/lock.out"; then break; fi
+    if grep -q 'migration lock timeout' "$WORK/lock.out"; then
+      fail 3 lock_timeout "another run held the migration lock for longer than $QUEUE_TIMEOUT"
+    fi
+    if ! kill -0 "$LOCK_PID" 2>/dev/null || grep -q 'ERROR\|FATAL\|psql:' "$WORK/lock.out"; then
+      fail 2 failed "could not take the migration lock: $(grep -m1 'ERROR\|FATAL\|psql:' "$WORK/lock.out" || echo 'session ended')"
+    fi
+    sleep 1
+  done
+  log "migration lock held"
+}
+
+release_lock() {
+  if [ -n "$LOCK_PID" ]; then
+    exec 3>&- 2>/dev/null || true
+    wait "$LOCK_PID" 2>/dev/null || true
+    LOCK_PID=""
+  fi
+}
+
+# ----
+# Run history (migration_runs)
+# ----
+
+# Flyway refuses a non-empty schema without its history table, and migration_runs lives in the same
+# schema, so the history table is created first: a baseline at BASELINE_VERSION (adopting an existing
+# database) or at version 0, below every real migration.
+init_history() {
+  echo "SELECT to_regclass(format('%I.flyway_schema_history', :'schema')) IS NOT NULL;" > "$WORK/history.sql"
+  exists=$(psql_q -f "$WORK/history.sql") \
+    || fail 2 failed "could not read $HISTORY_SCHEMA (is it one of the migrator's schemas?)"
+  [ "$exists" = t ] && return 0
+  v=${BASELINE_VERSION:-0}
+  log "initializing $HISTORY_SCHEMA.flyway_schema_history (baseline $v)"
+  rc=0
+  flyway_json "$WORK/baseline.json" baseline "-baselineVersion=$v" "-baselineDescription=pgaurora history initialized" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    set_error "$(flyway_error_json "$WORK/baseline.json")"
+    fail 2 failed "could not initialize the schema history"
+  fi
+}
+
+runs_create() {
+  psql_q -v op_create=1 -f "$LIB/runs.sql" >/dev/null \
+    || fail 2 failed "could not create $HISTORY_SCHEMA.migration_runs (is $HISTORY_SCHEMA one of the migrator's schemas?)"
+}
+
+runs_sweep() {
+  threshold=$(( $(to_seconds "$RUN_TIMEOUT") + 600 ))
+  psql_q -v op_sweep=1 -v threshold_seconds="$threshold" -f "$LIB/runs.sql" > "$WORK/swept.txt" \
+    || fail 2 failed "could not sweep abandoned runs"
+  grep -v '^UPDATE' "$WORK/swept.txt" | while IFS= read -r old; do
+    [ -n "$old" ] || continue
+    log "run $old never reported a result; marked abandoned"
+    printf 'MIGRATION_RESULT status=abandoned run=%s mode=unknown\n' "$old"
+  done
+}
+
+runs_start() {
+  psql_q -v op_start=1 -v run_id="$RUN_ID" -v mode="$MODE" -v git_commit="${GIT_COMMIT:-}" \
+    -v bundle_sha256="${BUNDLE_SHA256:-}" -v actor="${ACTOR:-}" -v run_url="${RUN_URL:-}" \
+    -v version_before="$VERSION_BEFORE" -f "$LIB/runs.sql" >/dev/null \
+    || fail 2 failed "could not record the run in $HISTORY_SCHEMA.migration_runs"
+  ROW_STARTED=true
+}
+
+runs_finish() {
+  applied=$(cat "$WORK/state/applied.json" 2>/dev/null || echo '[]')
+  psql_q -v op_finish=1 -v run_id="$RUN_ID" -v status="$STATUS" -v version_before="$VERSION_BEFORE" \
+    -v version_after="$VERSION_AFTER" \
+    -v applied="$applied" -v error="$ERROR_JSON" -f "$LIB/runs.sql" >/dev/null
+}
+
+# ----
+# Bundle (FR-021): checksum against BUNDLE_SHA256 and the S3 checksum, safe layout, extract
+# ----
+
+hex_to_b64() { # SHA-256 hex digest -> base64, as S3 reports ChecksumSHA256
+  printf '%s' "$1" | tr 'a-f' 'A-F' | basenc --base16 -d | base64 | tr -d '\n'
+}
+
+fetch_bundle() {
+  mkdir -p "$WORK/migrations"
+  want_b64=$(hex_to_b64 "$BUNDLE_SHA256")
+  got_b64=$(s3_checksum "$BUNDLE_KEY")
+  if [ "$got_b64" != "$want_b64" ]; then
+    fail 4 bundle_rejected "bundle $BUNDLE_KEY has S3 checksum '${got_b64:-none}', expected $want_b64 (upload with --checksum-sha256)"
+  fi
+  s3_get "$BUNDLE_KEY" "$WORK/bundle.tgz" || fail 4 bundle_rejected "could not download bundle $BUNDLE_KEY"
+  got=$(sha256sum "$WORK/bundle.tgz" | cut -d' ' -f1)
+  if [ "$got" != "$BUNDLE_SHA256" ]; then
+    fail 4 bundle_rejected "bundle SHA-256 $got does not match BUNDLE_SHA256 $BUNDLE_SHA256"
+  fi
+
+  tar -tvzf "$WORK/bundle.tgz" > "$WORK/bundle.list" 2>/dev/null || fail 4 bundle_rejected "bundle is not a gzip tar archive"
+  tar -tzf "$WORK/bundle.tgz" > "$WORK/bundle.names"
+  if cut -c1 "$WORK/bundle.list" | grep -qv '^[-d]$'; then
+    fail 4 bundle_rejected "bundle contains links or special files"
+  fi
+  while IFS= read -r name; do
+    case $name in
+      . | ./) continue ;;
+    esac
+    base=${name#./}
+    if ! printf '%s' "$base" | grep -Eq '^(V[0-9][0-9._]*__[A-Za-z0-9_.-]+\.sql|R__[A-Za-z0-9_.-]+\.sql|(V[0-9][0-9._]*|R)__[A-Za-z0-9_.-]+\.sql\.conf)$'; then
+      fail 4 bundle_rejected "bundle entry '$name' is not allowed (only V<version>__<name>.sql, R__<name>.sql and .sql.conf files at the top level)"
+    fi
+  done < "$WORK/bundle.names"
+  tar -xzf "$WORK/bundle.tgz" -C "$WORK/migrations" --no-same-owner --no-same-permissions \
+    || fail 4 bundle_rejected "could not extract the bundle"
+  count=$(find "$WORK/migrations" -type f -name '*.sql' | wc -l | tr -d ' ')
+  log "bundle verified: $count SQL files, sha256 $BUNDLE_SHA256"
+}
+
+# ----
+# Static scan (FR-015, FR-016)
+# ----
+
+scan_all() {
+  : > "$WORK/scan.tsv"
+  for f in "$WORK"/migrations/*.sql; do
+    [ -e "$f" ] || continue
+    awk -v file="$(basename "$f")" -f "$LIB/destructive.awk" "$f" >> "$WORK/scan.tsv"
+  done
+  if awk -F'\t' '$1 == "T" || $1 == "X" {found = 1} END {exit !found}' "$WORK/scan.tsv"; then
+    where=$(awk -F'\t' '$1=="T"{print $2 ":" $3 " " $4} $1=="X"{print $2 ":" $3 " psql meta-command"}' "$WORK/scan.tsv" | head -5 | tr '\n' ';')
+    set_error "$(jq -cn --arg w "$where" '{message: "transaction control or psql meta-commands are not allowed in migrations", where: $w}')"
+    fail 2 failed "transaction control or psql meta-commands are not allowed in migrations: $where"
+  fi
+}
+
+conf_non_transactional() { # <file name> -> 0 when its .sql.conf sets executeInTransaction=false
+  c="$WORK/migrations/$1.conf"
+  [ -f "$c" ] && grep -Eiq '^[[:space:]]*executeInTransaction[[:space:]]*=[[:space:]]*false[[:space:]]*$' "$c"
+}
+
+# ----
+# Modes
+# ----
+
+flyway_error_json() { # <flyway json file> -> error object for result.json
+  jq -c --arg wd "$WORK/migrations/" '
+    (.error // {}) as $e
+    | {
+        message: (($e.message // "flyway failed") | split("\n") | map(select(length > 0)) | .[0:6] | join("\n")),
+        code: ($e.errorCode // null),
+        sqlstate: ($e.sqlState // null),
+        file: (($e.path // null) | if . == null then null else ltrimstr($wd) end),
+        line: ($e.lineNumber // null)
+      }' "$1" 2>/dev/null || jq -cn '{message: "flyway failed without JSON output"}'
+}
+
+do_info() {
+  rc=0
+  flyway_json "$WORK/info.json" info || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    set_error "$(flyway_error_json "$WORK/info.json")"
+    fail 2 failed "flyway info failed: $(jq -r '.error.message // "see log"' "$WORK/info.json" 2>/dev/null | head -1)"
+  fi
+  VERSION_BEFORE=$(jq -r '.schemaVersion // ""' "$WORK/info.json")
+  VERSION_AFTER=$VERSION_BEFORE
+  jq -c --arg wd "$WORK/migrations/" '
+    [ .migrations[]
+      | select(.state == "Pending" or .state == "Outdated")
+      | { version: (if .version == "" then null else .version end),
+          description, type: (if .version == "" then "repeatable" else "versioned" end),
+          state, file: (.filepath | ltrimstr($wd)) } ]' "$WORK/info.json" > "$WORK/state/pending.raw.json"
+
+  # Mark non-transactional files and attach destructive findings
+  : > "$WORK/state/pending.lines"
+  jq -c '.[]' "$WORK/state/pending.raw.json" | while IFS= read -r p; do
+    f=$(printf '%s' "$p" | jq -r .file)
+    nt=false
+    if conf_non_transactional "$f" || awk -F'\t' -v f="$f" '$1=="N" && $2==f {found=1} END {exit !found}' "$WORK/scan.tsv"; then
+      nt=true
+    fi
+    printf '%s' "$p" | jq -c --argjson nt "$nt" '. + {non_transactional: $nt}' >> "$WORK/state/pending.lines"
+  done
+  jq -s -c '.' "$WORK/state/pending.lines" > "$WORK/state/pending.json"
+
+  jq -r '.[].file' "$WORK/state/pending.json" > "$WORK/state/pending.files"
+  awk -F'\t' 'NR==FNR {pending[$0]=1; next}
+              ($1=="D" || $1=="M") && ($2 in pending) {print}' "$WORK/state/pending.files" "$WORK/scan.tsv" \
+    | jq -R -s -c '
+        split("\n") | map(select(length > 0) | split("\t"))
+        | group_by(.[1])
+        | map({ file: .[0][1],
+                findings: [ .[] | select(.[0] == "D") | {line: (.[2] | tonumber), pattern: .[3]} ],
+                allowed_reason: ([ .[] | select(.[0] == "M") | .[3] ] | first) })
+        | map(select(.findings | length > 0))
+        | map(. + {allowed: (.allowed_reason != null)})' > "$WORK/state/destructive.json"
+
+  n=$(jq length "$WORK/state/pending.json")
+  d=$(jq length "$WORK/state/destructive.json")
+  log "current version ${VERSION_BEFORE:-none}; $n pending; $d with destructive statements"
+}
+
+do_check_applied() {
+  # An edited applied file fails here, before anything runs (validateOnMigrate does the same in apply).
+  # With -outputType=json, flyway validate exits 0 on a failed validation: read validationSuccessful.
+  rc=0
+  flyway_json "$WORK/validate.json" validate '-ignoreMigrationPatterns=*:pending,*:future' || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    set_error "$(flyway_error_json "$WORK/validate.json")"
+    fail 2 failed "flyway validate failed: $(jq -r '.error.message // "see log"' "$WORK/validate.json" 2>/dev/null | head -1)"
+  fi
+  if [ "$(jq -r '.validationSuccessful' "$WORK/validate.json")" != true ]; then
+    set_error "$(jq -c --arg wd "$WORK/migrations/" '
+      (.invalidMigrations // [])[0] as $m
+      | { message: ("applied migrations do not match the bundle: " + ($m.errorDetails.errorMessage // .allErrorMessages // "validation failed" | split("\n")[0])),
+          code: "VALIDATE_ERROR",
+          detail: ($m.errorDetails.errorCode // null),
+          version: ($m.version // null),
+          file: (($m.filepath // null) | if . == null then null else ltrimstr($wd) end) }' "$WORK/validate.json")"
+    fail 2 failed "applied migrations do not match the bundle (edit them back, or run repair): $(jq -r '[(.invalidMigrations // [])[] | (.version // "R") + " " + .errorDetails.errorCode] | join(", ")' "$WORK/validate.json")"
+  fi
+}
+
+mode_plan() {
+  do_info
+  do_check_applied
+}
+
+mode_validate() {
+  if [ "$ALLOW_VALIDATE" != true ]; then
+    fail 2 failed "validate is disabled for this instance (execution.allow_validate = false)" config
+  fi
+  do_info
+  do_check_applied
+
+  driver="$WORK/validate-driver.sql"
+  {
+    echo '\set ON_ERROR_STOP on'
+    echo 'BEGIN;'
+    printf "SET LOCAL lock_timeout = '%s';\n" "$LOCK_TIMEOUT"
+    printf "SET LOCAL statement_timeout = '%s';\n" "$STATEMENT_TIMEOUT"
+    printf 'SET LOCAL search_path = %s;\n' "$MANAGED_SCHEMAS"
+  } > "$driver"
+  jq -r '.[] | select(.non_transactional | not) | .file' "$WORK/state/pending.json" | while IFS= read -r f; do
+    printf '\\i %s\n' "$WORK/migrations/$f" >> "$driver"
+  done
+  echo 'ROLLBACK;' >> "$driver"
+  jq -c '[.[] | select(.non_transactional) | {file, version, reason: "non-transactional"}]' \
+    "$WORK/state/pending.json" > "$WORK/state/not_validated.json"
+
+  rc=0
+  psql_q -v VERBOSITY=verbose -f "$driver" > "$WORK/validate.out" 2> "$WORK/validate.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    line=$(grep -m1 'ERROR:' "$WORK/validate.err" || head -1 "$WORK/validate.err")
+    set_error "$(printf '%s' "$line" | jq -R -c --arg wd "$WORK/migrations/" '
+      capture("^psql:(?<file>[^:]+):(?<line>[0-9]+): ERROR: +(?<sqlstate>[0-9A-Z]{5}): (?<message>.*)$")
+      // {message: .}
+      | if .file then .file |= ltrimstr($wd) | .line |= tonumber else . end')"
+    fail 2 failed "validation failed: $(printf '%s' "$line" | sed "s#$WORK/migrations/##")"
+  fi
+  log "validated $(grep -c '^\\i ' "$driver" || true) files in one transaction (rolled back)"
+}
+
+destructive_gate() {
+  blocked=$(jq -r '[.[] | select(.allowed | not) | .file] | join(", ")' "$WORK/state/destructive.json")
+  if [ "$DESTRUCTIVE_GATE" = true ] && [ -n "$blocked" ]; then
+    set_error "$(jq -c '{message: "destructive statements without a pgaurora:allow-destructive marker", files: [.[] | select(.allowed | not) | {file, findings}]}' "$WORK/state/destructive.json")"
+    fail 5 destructive_blocked "destructive statements without a '-- pgaurora:allow-destructive <reason>' marker in: $blocked"
+  fi
+}
+
+snapshot() { # <output file>
+  dump_out=$1
+  set --
+  for s in $(printf '%s' "$MANAGED_SCHEMAS" | tr ',' ' '); do set -- "$@" -n "$s"; done
+  token
+  run_child pg_dump --schema-only --no-owner --no-privileges --lock-wait-timeout="$LOCK_TIMEOUT" "$@" \
+    > "$dump_out.tmp" || return 1
+  mv "$dump_out.tmp" "$dump_out"
+}
+
+normalize_dump() { # drop pg_dump header comments, \restrict lines and blank lines
+  grep -Ev '^(--|\\(un)?restrict |SET |SELECT pg_catalog.set_config)|^$' "$1" || true
+}
+
+mode_apply() {
+  do_info
+  do_check_applied
+  destructive_gate
+
+  rc=0
+  flyway_json "$WORK/migrate.json" migrate || rc=$?
+  jq -c --arg wd "$WORK/migrations/" '
+    [ (.migrations // [])[]
+      | { version: (if .version == "" then null else .version end), description,
+          type: (if .version == "" then "repeatable" else "versioned" end),
+          file: (.filepath | ltrimstr($wd)), execution_ms: .executionTime } ]' \
+    "$WORK/migrate.json" > "$WORK/state/applied.json" 2>/dev/null || echo '[]' > "$WORK/state/applied.json"
+
+  if [ "$rc" -ne 0 ]; then
+    err=$(flyway_error_json "$WORK/migrate.json")
+    f=$(printf '%s' "$err" | jq -r '.file // ""')
+    nt=false
+    if [ -n "$f" ] && jq -e --arg f "$f" 'any(.[]; .file == $f and .non_transactional)' "$WORK/state/pending.json" >/dev/null; then
+      nt=true
+    fi
+    set_error "$(printf '%s' "$err" | jq -c --argjson nt "$nt" '. + {non_transactional: $nt}')"
+    # The version reached before the failure
+    flyway_json "$WORK/info-after.json" info || true
+    VERSION_AFTER=$(jq -r '.schemaVersion // ""' "$WORK/info-after.json" 2>/dev/null || echo "$VERSION_BEFORE")
+    if [ "$nt" = true ]; then
+      fail 2 failed "non-transactional migration $f failed; it may be partly applied (see the runbook for failed concurrent indexes, then repair)"
+    fi
+    fail 2 failed "migration $f failed and was rolled back: $(printf '%s' "$err" | jq -r .message | sed -n '4p')"
+  fi
+  VERSION_AFTER=$(jq -r '.targetSchemaVersion // ""' "$WORK/migrate.json")
+  [ -n "$VERSION_AFTER" ] || VERSION_AFTER=$VERSION_BEFORE
+  log "applied $(jq length "$WORK/state/applied.json") migrations; version ${VERSION_AFTER:-none}"
+
+  if snapshot "$WORK/schema.sql"; then
+    s3_put "$WORK/schema.sql" "snapshots/runs/$RUN_ID/schema.sql" "application/sql" || log "warning: could not upload the snapshot"
+    s3_put "$WORK/schema.sql" "snapshots/latest.sql" "application/sql" || log "warning: could not upload latest.sql"
+  else
+    log "warning: schema snapshot failed (the migrations are applied)"
+  fi
+}
+
+mode_repair() {
+  VERSION_BEFORE=""
+  rc=0
+  flyway_json "$WORK/repair.json" repair || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    set_error "$(flyway_error_json "$WORK/repair.json")"
+    fail 2 failed "flyway repair failed"
+  fi
+  jq -c '
+    [ ((.migrationsAligned // [])[] | {version, description, action: "checksum_aligned"}),
+      ((.migrationsRemoved // [])[] | {version, description, action: "failed_entry_removed"}),
+      ((.migrationsDeleted // [])[] | {version, description, action: "missing_marked_deleted"}) ]' \
+    "$WORK/repair.json" > "$WORK/state/applied.json"
+  log "repair: $(jq -r '(.repairActions // []) | join("; ")' "$WORK/repair.json")"
+}
+
+mode_drift() {
+  if ! s3_get "snapshots/latest.sql" "$WORK/latest.sql" 2>/dev/null; then
+    fail 7 failed "no snapshots/latest.sql yet; run apply first" config
+  fi
+  snapshot "$WORK/current.sql" || fail 2 failed "pg_dump failed"
+  normalize_dump "$WORK/latest.sql" > "$WORK/latest.norm"
+  normalize_dump "$WORK/current.sql" > "$WORK/current.norm"
+  if ! diff -u "$WORK/latest.norm" "$WORK/current.norm" > "$WORK/drift.diff"; then
+    lines=$(grep -c '^[-+][^-+]' "$WORK/drift.diff" || true)
+    set_error "$(jq -cn --argjson n "$lines" '{message: "schema differs from the last applied snapshot", changed_lines: $n}')"
+    fail 6 drift "schema drift: $lines changed lines since the last apply"
+  fi
+  log "no drift"
+}
+
+# ----
+# Result
+# ----
+
+# shellcheck disable=SC2016 # backticks are markdown, not command substitution
+write_summary() {
+  {
+    printf '### Schema migrations: `%s` %s\n\n' "$MODE" "$STATUS"
+    printf '| | |\n|---|---|\n'
+    printf '| Instance | `%s` |\n| Run | `%s` |\n' "$INSTANCE_NAME" "$RUN_ID"
+    printf '| Version | `%s` → `%s` |\n' "${VERSION_BEFORE:-none}" "${VERSION_AFTER:-none}"
+    [ -n "${GIT_COMMIT:-}" ] && printf '| Commit | `%s` |\n' "$GIT_COMMIT"
+    [ -n "${BUNDLE_SHA256:-}" ] && printf '| Bundle | `%s` |\n' "$BUNDLE_SHA256"
+    echo
+    if [ -s "$WORK/state/pending.json" ] && [ "$(jq length "$WORK/state/pending.json")" -gt 0 ]; then
+      echo '| Version | File | Transactional | Destructive | Result |'
+      echo '|---|---|---|---|---|'
+      jq -r --slurpfile a "$WORK/state/applied.json" --slurpfile d "$WORK/state/destructive.json" \
+        --slurpfile n "$WORK/state/not_validated.json" --arg mode "$MODE" --arg status "$STATUS" '
+        .[] as $p
+        | ($a[0] | map(.file) | index($p.file)) as $applied
+        | ($d[0] | map(select(.file == $p.file)) | first) as $dx
+        | ($n[0] | map(.file) | index($p.file)) as $nv
+        | "| \($p.version // "R") | `\($p.file)` | \(if $p.non_transactional then "no" else "yes" end) | "
+          + (if $dx == null then "" elif $dx.allowed then "allowed: \($dx.allowed_reason)"
+             else "**blocked**: " + ($dx.findings | map(.pattern) | unique | join(", ")) end)
+          + " | "
+          + (if $applied != null then "applied"
+             elif $mode == "validate" and $nv != null then "not validated"
+             elif $mode == "validate" and $status == "ok" then "validated"
+             elif $mode == "plan" then "pending" else "not applied" end)
+          + " |"' "$WORK/state/pending.json"
+      echo
+    elif [ "$MODE" = plan ] || [ "$MODE" = validate ] || [ "$MODE" = apply ]; then
+      printf 'No pending migrations.\n\n'
+    fi
+    if [ -s "$WORK/drift.diff" ]; then
+      printf '<details><summary>Schema drift</summary>\n\n```diff\n'
+      head -200 "$WORK/drift.diff"
+      printf '```\n</details>\n\n'
+    fi
+    if [ -n "$ERROR_JSON" ]; then
+      printf '<details><summary>Error</summary>\n\n```\n'
+      printf '%s' "$ERROR_JSON" | jq -r '
+        [ (if .file then "File: \(.file)" + (if .line then ":\(.line)" else "" end) else empty end),
+          (if .sqlstate then "SQLSTATE: \(.sqlstate)" else empty end),
+          (if .non_transactional then "Non-transactional: true (may be partly applied)" else empty end),
+          (.message // "") ] | join("\n")'
+      printf '\n```\n</details>\n'
+    fi
+  } > "$WORK/summary.md"
+}
+
+on_exit() {
+  rc=$?
+  trap - EXIT INT TERM
+  set +e
+  if [ "$FINISHED" = true ]; then exit "$rc"; fi
+  FINISHED=true
+  if [ -n "$WATCHDOG" ]; then kill "$WATCHDOG" 2>/dev/null; fi
+  if [ "$STATUS" = running ]; then
+    if [ "$rc" -eq 0 ]; then STATUS=ok; else STATUS=failed; EXIT_CODE=$rc; fi
+  fi
+  [ "$STATUS" = ok ] && EXIT_CODE=0
+
+  mkdir -p "$WORK/state"
+  for f in pending applied destructive not_validated; do
+    [ -s "$WORK/state/$f.json" ] || echo '[]' > "$WORK/state/$f.json"
+  done
+  if [ -n "$ERROR_JSON" ]; then printf '%s' "$ERROR_JSON" > "$WORK/state/error.json"; else : > "$WORK/state/error.json"; fi
+
+  if [ "$ROW_STARTED" = true ]; then
+    runs_finish || log "warning: could not update the run row"
+  fi
+  release_lock
+
+  jq -n -f "$LIB/result.jq" \
+    --arg run_id "${RUN_ID:-unknown}" --arg instance "${INSTANCE_NAME:-}" --arg mode "${MODE:-}" \
+    --arg status "$STATUS" --arg reason "$REASON" --arg git_commit "${GIT_COMMIT:-}" \
+    --arg bundle_sha256 "${BUNDLE_SHA256:-}" --arg actor "${ACTOR:-}" --arg run_url "${RUN_URL:-}" \
+    --arg version_before "$VERSION_BEFORE" --arg version_after "$VERSION_AFTER" \
+    --arg started_at "$STARTED_AT" --arg ended_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    --slurpfile pending "$WORK/state/pending.json" --slurpfile applied "$WORK/state/applied.json" \
+    --slurpfile destructive "$WORK/state/destructive.json" \
+    --slurpfile not_validated "$WORK/state/not_validated.json" \
+    --slurpfile error "$WORK/state/error.json" > "$WORK/result.json" 2>/dev/null \
+    || printf '{"schema_version":1,"run_id":"%s","status":"%s"}\n' "${RUN_ID:-unknown}" "$STATUS" > "$WORK/result.json"
+  write_summary 2>/dev/null || printf 'Schema migrations: %s\n' "$STATUS" > "$WORK/summary.md"
+
+  if [ -n "${ARTIFACT_BUCKET:-}" ] && [ -n "${RUN_ID:-}" ] && printf '%s' "$RUN_ID" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'; then
+    s3_put "$WORK/result.json" "runs/$RUN_ID/result.json" "application/json" || log "warning: could not upload result.json"
+    s3_put "$WORK/summary.md" "runs/$RUN_ID/summary.md" "text/markdown" || log "warning: could not upload summary.md"
+  fi
+
+  line="MIGRATION_RESULT status=$STATUS run=${RUN_ID:-unknown} mode=${MODE:-unknown}"
+  [ -n "$REASON" ] && line="$line reason=$REASON"
+  printf '%s\n' "$line"
+  exit "$EXIT_CODE"
+}
+
+# ----
+# Main
+# ----
+
+main() {
+  mkdir -p "$WORK/state"
+  trap on_exit EXIT
+  trap 'on_signal terminated' TERM INT
+  trap 'on_signal timeout' USR1
+
+  printf 'MIGRATION_STARTED run=%s mode=%s\n' "${RUN_ID:-unknown}" "${MODE:-unknown}"
+  check_config
+
+  # Run timeout: a watchdog signals this shell, whose trap stops the current child and reports
+  run_s=$(to_seconds "$RUN_TIMEOUT")
+  ( sleep "$run_s" && kill -USR1 $$ ) 2>/dev/null &
+  WATCHDOG=$!
+
+  setup_connections
+  if [ "$MODE" != drift ]; then
+    fetch_bundle
+    scan_all
+  else
+    mkdir -p "$WORK/migrations"
+  fi
+
+  acquire_lock
+  init_history
+  runs_create
+  runs_sweep
+  runs_start
+
+  case $MODE in
+    plan) mode_plan ;;
+    validate) mode_validate ;;
+    apply) mode_apply ;;
+    repair) mode_repair ;;
+    drift) mode_drift ;;
+  esac
+  STATUS=ok
+}
+
+main "$@"

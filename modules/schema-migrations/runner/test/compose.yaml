@@ -1,0 +1,39 @@
+# Manual runner testing: docker compose -f compose.yaml up -d postgres, then
+#   docker compose -f compose.yaml run --rm runner   (with MODE, RUN_ID, BUNDLE_* set)
+# run.sh does the same with plain docker run commands, for docker or Apple's container CLI.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+  runner:
+    build: ..
+    depends_on: [postgres]
+    environment:
+      MIGRATE_TEST_MODE: "1"
+      MIGRATE_TEST_PASSWORD: migrator
+      MIGRATE_TEST_SSLMODE: disable
+      MIGRATE_TEST_S3_DIR: /s3
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: app
+      DB_USER: schema_migrator
+      AWS_REGION: us-east-1
+      HISTORY_SCHEMA: schema_migrations
+      MANAGED_SCHEMAS: app
+      LOCK_TIMEOUT: 5s
+      STATEMENT_TIMEOUT: 2min
+      QUEUE_TIMEOUT: 1min
+      RUN_TIMEOUT: 10min
+      ALLOW_VALIDATE: "true"
+      DESTRUCTIVE_GATE: "false"
+      OUT_OF_ORDER: "false"
+      ARTIFACT_BUCKET: stub
+      INSTANCE_NAME: test
+      MODE: ${MODE:-plan}
+      RUN_ID: ${RUN_ID:-manual}
+      BUNDLE_KEY: ${BUNDLE_KEY:-}
+      BUNDLE_SHA256: ${BUNDLE_SHA256:-}
+    volumes:
+      - ./s3:/s3

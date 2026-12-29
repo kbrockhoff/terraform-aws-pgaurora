@@ -1,0 +1,10 @@
+# Root plan baseline for FR-001: examples/defaults, resource addresses, taken at commit 245d5a684cfc81159d8c5b1757f69a10330c61d9
+module.main.aws_cloudwatch_log_group.postgresql[0]
+module.main.aws_db_parameter_group.main[0]
+module.main.aws_db_subnet_group.main[0]
+module.main.aws_kms_alias.main[0]
+module.main.aws_kms_key.main[0]
+module.main.aws_rds_cluster.main[0]
+module.main.aws_rds_cluster_instance.main["01"]
+module.main.aws_rds_cluster_parameter_group.main[0]
+module.main.aws_security_group.cluster[0]

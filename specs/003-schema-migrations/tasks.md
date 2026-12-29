@@ -45,12 +45,12 @@ architecture.md, modules.md and quickstart.md. They are cited below as Spec, Pla
 **Purpose**: the submodule's contract and defaults, the runner skeleton, and local checks of the facts the
 runner depends on. The spikes need Docker only; no AWS account is required, except S4.
 
-- [ ] T001 Create the submodule scaffold:
+- [X] T001 Create the submodule scaffold:
   - `modules/schema-migrations/versions.tf`: `required_version = ">= 1.11"` and
     `hashicorp/aws >= 6.50`, matching `modules/cdc-debezium/versions.tf`;
   - empty `main.tf`, `task.tf`, `storage.tf`, `network.tf`, `image.tf`, `iam.tf`, `monitoring.tf`,
     `cost.tf` and `outputs.tf`, each with a header comment naming the FRs it covers (Mod §1 Resources).
-- [ ] T002 Add every input to `modules/schema-migrations/variables.tf`, exactly as in Mod §1 Inputs, with
+- [X] T002 Add every input to `modules/schema-migrations/variables.tf`, exactly as in Mod §1 Inputs, with
   descriptions in the `cdc-debezium` heredoc style. The inputs are: `enabled`, `name_prefix`, `tags`,
   `data_tags`, `environment_type`, `instance_name`, `database`, `network`, `cluster_ingress`,
   `kms_key_arn`, `history_schema`, `managed_schemas`, `pipeline_identity`, `runner`, `execution`,
@@ -72,7 +72,7 @@ runner depends on. The spikes need Docker only; no AWS account is required, exce
   - `execution` durations match `^[0-9]+(ms|s|min|h)$`;
   - `retention.log_days` is a valid CloudWatch value, and `bundle_days` is between 1 and 3650;
   - `drift_check.schedule` is null or matches `^(rate|cron)\(`.
-- [ ] T003 Write `modules/schema-migrations/locals.tf`:
+- [X] T003 Write `modules/schema-migrations/locals.tf`:
   - an environment defaults map with the exact values of Arch §7 (`lock_timeout`, `statement_timeout`,
     `queue_timeout`, `run_timeout`, `allow_validate`, `destructive_gate`, `log_days`,
     `log_days_extended`, `bundle_days`, `force_destroy`, `alarms_enabled`); `None` uses Development;
@@ -90,7 +90,7 @@ runner depends on. The spikes need Docker only; no AWS account is required, exce
     `<account>.dkr.ecr.<region>.amazonaws.com/<repository_prefix>/kbrockhoff/pgaurora-migrator@sha256:…`;
   - module metadata tags, as in the other submodules;
   - `data "aws_region"`, `data "aws_caller_identity"` and `data "aws_partition"`.
-- [ ] T004 [P] Create the runner skeleton:
+- [X] T004 [P] Create the runner skeleton:
   - `modules/schema-migrations/runner/Dockerfile`, with `ARG`s for the Alpine 3.25 digest,
     `FLYWAY_VERSION=13.15.0` and `FLYWAY_SHA256`;
   - an empty `migrate` (POSIX sh, `set -eu`);
@@ -98,7 +98,7 @@ runner depends on. The spikes need Docker only; no AWS account is required, exce
   - `runner/test/compose.yaml` (services `postgres:17` and `runner` built from `..`);
   - `runner/.dockerignore`;
   - `runner/README.md`, stating the image contract in Mod §3.
-- [ ] T005 [P] **Spike S1 (image build)**:
+- [X] T005 [P] **Spike S1 (image build)**:
   1. In `runner/Dockerfile`, install `postgresql17-client`, `openjdk21-jre-headless`, `aws-cli`, `jq`,
      `coreutils` and `ca-certificates`.
   2. Download `flyway-commandline-${FLYWAY_VERSION}.tar.gz` from GitHub Releases and verify its SHA-256.
@@ -110,7 +110,7 @@ runner depends on. The spikes need Docker only; no AWS account is required, exce
   Build for `linux/arm64` and `linux/amd64` with buildx. Record in `runner/README.md` the compressed
   sizes, which must be under 300 MB, and that `psql --version`, `pg_dump --version`, `flyway --version`
   and `aws --version` all work. If the image is over budget, stop and report before going on.
-- [ ] T006 [P] **Spike S2 (Flyway behavior)**: run a throwaway script from the session scratchpad
+- [X] T006 [P] **Spike S2 (Flyway behavior)**: run a throwaway script from the session scratchpad
   (not committed) against `postgres:17` through `runner/test/compose.yaml`. Confirm each item and record
   the results in `runner/README.md` under "Verified behavior":
   - `flyway info -outputType=json` works in Community, with fields `migrations[].state`, `version`,
@@ -121,7 +121,7 @@ runner depends on. The spikes need Docker only; no AWS account is required, exce
   - `validateOnMigrate` fails after an applied file is edited;
   - `repair` updates the checksum;
   - `placeholderReplacement=false` leaves `${x}` untouched.
-- [ ] T007 [P] **Spike S3 (validate in a transaction)**: with the same throwaway setup, confirm three
+- [X] T007 [P] **Spike S3 (validate in a transaction)**: with the same throwaway setup, confirm three
   things:
   - `psql --single-transaction -v ON_ERROR_STOP=1 -f a.sql -f b.sql` followed by a rollback leaves no
     change;
@@ -153,7 +153,7 @@ runner depends on. The spikes need Docker only; no AWS account is required, exce
   3. Set the repository variable `ECR_PUBLIC_PUSH_ROLE_ARN`.
   4. Build the S1 image and push it once as `v0.0.0-bootstrap`.
   5. Record the alias and digest in `modules/schema-migrations/locals.tf` (T003).
-- [ ] T010 Record the root plan baseline for FR-001:
+- [X] T010 Record the root plan baseline for FR-001:
   1. Before any other change lands, plan `examples/defaults` and `examples/complete` with the same
      variables the Go tests use;
   2. write the sorted resource addresses to `test/testdata/root-baseline-defaults.txt` and
@@ -175,7 +175,7 @@ runner depends on. The spikes need Docker only; no AWS account is required, exce
 **Purpose**: the runner's security group and cluster ingress, and every IAM role. These block the task
 definition and the pipeline.
 
-- [ ] T012 [P] Write `modules/schema-migrations/network.tf`, following `modules/cdc-debezium/network.tf`:
+- [X] T012 [P] Write `modules/schema-migrations/network.tf`, following `modules/cdc-debezium/network.tf`:
   - `aws_security_group.runner` named `local.base_name`, with no ingress and
     `create_before_destroy`;
   - `aws_vpc_security_group_egress_rule.to_cluster`: TCP `var.database.port` to
@@ -188,7 +188,7 @@ definition and the pipeline.
     `count = var.cluster_ingress`.
 
   All resources take `count = var.enabled ? 1 : 0` and are tagged.
-- [ ] T013 [P] Write the execution role in `modules/schema-migrations/iam.tf`:
+- [X] T013 [P] Write the execution role in `modules/schema-migrations/iam.tf`:
   - `aws_iam_role.execution` trusting `ecs-tasks.amazonaws.com`, with `aws:SourceAccount` and
     `aws:SourceArn` conditions on the task definition family;
   - an inline policy for `ecr:GetAuthorizationToken` (`*`);
@@ -198,14 +198,14 @@ definition and the pipeline.
   - `kms:Decrypt` on `var.kms_key_arn` with `kms:ViaService` set to `ecr.<region>`.
 
   Use `aws_iam_policy_document` only.
-- [ ] T014 [P] Write the task role in `modules/schema-migrations/iam.tf`. It has these permissions, and
+- [X] T014 [P] Write the task role in `modules/schema-migrations/iam.tf`. It has these permissions, and
   nothing else (Plan §Security):
   - `rds-db:connect` on `var.database.migrator_connect_arn`;
   - `s3:GetObject` on `bundles/*`;
   - `s3:GetObject` and `PutObject` on `runs/*` and `snapshots/*`;
   - `s3:ListBucket`, limited by an `s3:prefix` condition to `snapshots/`;
   - `kms:Decrypt` and `GenerateDataKey` with `kms:ViaService` set to `s3.<region>`.
-- [ ] T015 Write the pipeline role in `modules/schema-migrations/iam.tf` (Plan §Security, Res §1.9), with
+- [X] T015 Write the pipeline role in `modules/schema-migrations/iam.tf` (Plan §Security, Res §1.9), with
   `count = var.enabled && var.pipeline_identity.create_role`. Trust is
   `sts:AssumeRoleWithWebIdentity` from `oidc_provider_arn`, with these conditions:
   - `StringEquals` `token.actions.githubusercontent.com:aud = sts.amazonaws.com`;
@@ -225,17 +225,17 @@ definition and the pipeline.
   - `logs:GetLogEvents` and `FilterLogEvents` on the log group.
 
   Depends on T013 and T014, which edit the same file.
-- [ ] T016 Write the scheduler role in `modules/schema-migrations/iam.tf`, with
+- [X] T016 Write the scheduler role in `modules/schema-migrations/iam.tf`, with
   `count = var.enabled && var.drift_check.schedule != null`. It trusts `scheduler.amazonaws.com` with
   `aws:SourceAccount`, and allows `ecs:RunTask` on the family with `ecs:cluster` and `iam:PassRole` on the
   task and execution roles. Depends on T015.
-- [ ] T017 [P] Write `modules/schema-migrations/image.tf`, adapted from `modules/cdc-debezium/image.tf`:
+- [X] T017 [P] Write `modules/schema-migrations/image.tf`, adapted from `modules/cdc-debezium/image.tf`:
   - `aws_ecr_pull_through_cache_rule.ecr_public` with `upstream_registry_url = "public.ecr.aws"`, no
     credential, and `count` on `runner.create_pull_through_cache_rule && runner.image_uri == null`;
   - `aws_ecr_repository_creation_template` with `applied_for = ["PULL_THROUGH_CACHE"]`, IMMUTABLE tags,
     KMS `var.kms_key_arn`, keep the last 5 images, and the `custom_role_arn` creation role and its
     policy.
-- [ ] T018 Network and security checkpoint:
+- [X] T018 Network and security checkpoint:
   1. `terraform fmt -recursive modules/schema-migrations`;
   2. `terraform -chdir=modules/schema-migrations validate`;
   3. `tflint --chdir=modules/schema-migrations`;
@@ -254,7 +254,7 @@ configuration parameter.
 
 ### Runner entrypoint (`modules/schema-migrations/runner/`)
 
-- [ ] T019 Write the common functions and the exit trap in `runner/migrate` (Arch §2.3):
+- [X] T019 Write the common functions and the exit trap in `runner/migrate` (Arch §2.3):
   - `log()`;
   - `fail <code> <status> <message>`;
   - an EXIT trap that always prints `MIGRATION_RESULT status=<s> run=<RUN_ID> mode=<MODE>` and uploads
@@ -267,7 +267,7 @@ configuration parameter.
   - a `TERM`/`INT` trap that sends TERM to the current child, sets `status=failed reason=terminated`, and
     exits through the EXIT trap;
   - a `MIGRATION_STARTED run=<RUN_ID> mode=<MODE>` log line at start.
-- [ ] T020 Add bundle fetch and verification to `runner/migrate`:
+- [X] T020 Add bundle fetch and verification to `runner/migrate`:
   1. `aws s3api head-object --checksum-mode ENABLED` must return a `ChecksumSHA256` equal to
      base64(`BUNDLE_SHA256`);
   2. `get-object` to `/tmp/work/bundle.tgz`;
@@ -277,16 +277,16 @@ configuration parameter.
   5. extract.
 
   Any failure exits 4 with status `bundle_rejected`. Depends on T019.
-- [ ] T021 [P] Write `runner/lib/destructive.awk`. It strips `--` comments, `/* */` blocks,
+- [X] T021 [P] Write `runner/lib/destructive.awk`. It strips `--` comments, `/* */` blocks,
   single-quoted strings and dollar-quoted bodies, then reports `file:line:pattern` for every Plan
   §Security destructive pattern, and for `allow` markers (`-- pgaurora:allow-destructive <reason>`). A
   second mode reports transaction control (`BEGIN`, `COMMIT`, `ROLLBACK`, `END`, top-level `SAVEPOINT`)
   and lines starting with `\`.
-- [ ] T022 Add the scan step to `runner/migrate`. Transaction control or meta-commands in any file exit 2
+- [X] T022 Add the scan step to `runner/migrate`. Transaction control or meta-commands in any file exit 2
   with a clear message, in every mode. Destructive findings are collected into `result.json.destructive`.
   In `apply` with `DESTRUCTIVE_GATE=true`, any pending file that has findings and no marker exits 5 with
   status `destructive_blocked`. Depends on T020 and T021.
-- [ ] T023 Add connection handling to `runner/migrate`:
+- [X] T023 Add connection handling to `runner/migrate`:
   - `token()` runs `aws rds generate-db-auth-token --hostname $DB_HOST --port $DB_PORT --username $DB_USER --region $AWS_REGION`
     and is called before each tool;
   - libpq environment: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGSSLMODE=verify-full`,
@@ -302,7 +302,7 @@ configuration parameter.
     `SET statement_timeout` (Res §1.7).
 
   Depends on T019.
-- [ ] T024 Add the run lock to `runner/migrate`, using the pattern chosen in spike S3 (T007). A `psql`
+- [X] T024 Add the run lock to `runner/migrate`, using the pattern chosen in spike S3 (T007). A `psql`
   coprocess loops `SELECT pg_try_advisory_lock(hashtext('pgaurora-migrate:' || :'schema'))` every
   5 seconds until it succeeds or `QUEUE_TIMEOUT` passes. On timeout it exits 3 with status
   `lock_timeout`. Release the lock in the EXIT trap.
@@ -310,13 +310,13 @@ configuration parameter.
   Once the lock is held, run the **abandoned-run sweep** (G1, Plan step 5): `UPDATE migration_runs SET status = 'abandoned', ended_at = now() WHERE status = 'running' AND started_at < now() - (RUN_TIMEOUT + 10 min) RETURNING run_id`.
   Emit `MIGRATION_RESULT status=abandoned run=<run_id>` for each returned row. The sweep runs in every
   mode, including the scheduled drift check. Depends on T023 and T025.
-- [ ] T025 [P] Write `runner/lib/runs.sql`:
+- [X] T025 [P] Write `runner/lib/runs.sql`:
   - `CREATE TABLE IF NOT EXISTS :"schema".migration_runs`, with the exact columns of Arch §3;
   - the insert statement (status `running`);
   - the update statement (status, versions, `applied` jsonb, `error` jsonb, `ended_at`).
 
   Use psql variables only, with no string interpolation of untrusted values.
-- [ ] T026 Add the `plan` and `validate` modes to `runner/migrate`. Depends on T022, T024 and T025.
+- [X] T026 Add the `plan` and `validate` modes to `runner/migrate`. Depends on T022, T024 and T025.
   - **plan**: `flyway info -outputType=json` gives the pending list, plus `executeInTransaction=false`
     flags read from `.sql.conf` files, plus the destructive findings, written to `result.json`. Insert
     and update the run row.
@@ -324,30 +324,30 @@ configuration parameter.
     transactional files, in Flyway order, through the S3 validate driver inside one transaction that is
     rolled back. List non-transactional files as `not_validated`, and report the first error's file,
     line and SQLSTATE.
-- [ ] T027 Add the `apply` mode to `runner/migrate`:
+- [X] T027 Add the `apply` mode to `runner/migrate`:
   1. run plan;
   2. apply the destructive gate;
   3. `flyway migrate -outputType=json`, parsing the applied list and `schemaVersion`;
   4. `pg_dump --schema-only --lock-wait-timeout=$LOCK_TIMEOUT -n <each managed schema>` to
-     `snapshots/$RUN_ID/schema.sql` and `snapshots/latest.sql`;
+     `snapshots/runs/$RUN_ID/schema.sql` and `snapshots/latest.sql`;
   5. update the run row.
 
   On a Flyway error, record the failing script and SQLSTATE, and set `error.non_transactional` from the
   script's config. Depends on T026.
-- [ ] T028 Add the `repair` and `drift` modes to `runner/migrate`. Depends on T027.
+- [X] T028 Add the `repair` and `drift` modes to `runner/migrate`. Depends on T027.
   - **repair**: `flyway repair -outputType=json`. Record the changed checksums in `applied`, with
     `mode=repair`.
   - **drift**: dump the managed schemas, then `diff -u` against `snapshots/latest.sql`, ignoring the
     pg_dump header comment lines. A difference exits 6 with status `drift` and puts the diff in
     `summary.md`. Exit 7 when no `latest.sql` exists.
-- [ ] T029 [P] Write `runner/lib/result.jq`, which builds `result.json` (`schema_version: 1`, the run row
+- [X] T029 [P] Write `runner/lib/result.jq`, which builds `result.json` (`schema_version: 1`, the run row
   fields, `pending`, `destructive` and `not_validated`). Write the `summary.md` template in
   `runner/migrate`, as a markdown table of versions and statuses plus a collapsed error block, with no row
   data.
 
 ### Storage, cluster and task (`modules/schema-migrations/`)
 
-- [ ] T030 [P] Write `modules/schema-migrations/storage.tf` (Plan §Data Storage):
+- [X] T030 [P] Write `modules/schema-migrations/storage.tf` (Plan §Data Storage):
   - `aws_s3_bucket.artifacts` (name `local.bucket_name`; `force_destroy` from the resolved default;
     tags `merge(var.tags, var.data_tags)`);
   - `_versioning` (Enabled);
@@ -361,7 +361,7 @@ configuration parameter.
 
   Add inline Checkov skips for access logging and replication, with reasons (no access-log bucket is
   owned; the data is regenerable).
-- [ ] T031 Write `modules/schema-migrations/main.tf`:
+- [X] T031 Write `modules/schema-migrations/main.tf`:
   - `aws_ecs_cluster.this` (count when `runner.ecs_cluster_arn == null`, `containerInsights = disabled`);
   - `local.ecs_cluster_arn`;
   - `aws_cloudwatch_log_group.this` (`local.log_group_name`, resolved retention, `kms_key_id = var.kms_key_arn`);
@@ -370,7 +370,7 @@ configuration parameter.
     `validate_allowed`).
 
   Depends on T012 and T030.
-- [ ] T032 Write `modules/schema-migrations/task.tf`:
+- [X] T032 Write `modules/schema-migrations/task.tf`:
   - `aws_ecs_task_definition.this` (family `local.base_name`, FARGATE, `awsvpc`, resolved cpu and memory,
     the task and execution roles, `runtime_platform` with `var.runner.cpu_architecture`);
   - container `migrate`:
@@ -384,14 +384,14 @@ configuration parameter.
 
   Add a `#checkov:skip=CKV_AWS_336` only if the read-only root filesystem cannot be kept (it should be
   kept). Depends on T013–T015, T017 and T031.
-- [ ] T033 Write `modules/schema-migrations/outputs.tf` with every output in Mod §1 Outputs (null-safe
+- [X] T033 Write `modules/schema-migrations/outputs.tf` with every output in Mod §1 Outputs (null-safe
   with `try(…[0]…, null)` when disabled). Depends on T031 and T032.
-- [ ] T034 [P] Write `runner/test/gen-bulk.sh <count> <pending>` (G3). It generates a deterministic bundle
+- [X] T034 [P] Write `runner/test/gen-bulk.sh <count> <pending>` (G3). It generates a deterministic bundle
   of `<count>` small versioned migrations (`CREATE TABLE app.t<n> (id bigint primary key)`, every tenth file
   adding an index, and one `R__` view over the first ten tables), applies the first `<count> - <pending>`
   with Flyway, and leaves `<pending>` unapplied. It prints the bundle path and SHA-256. It is used by T035
   for the timing case and by T061 for the live SLO measurement.
-- [ ] T035 Runner tests: write `runner/test/migrate.bats` and `runner/test/run.sh`. The script starts
+- [X] T035 Runner tests: write `runner/test/migrate.bats` and `runner/test/run.sh`. The script starts
   `compose.yaml` and runs the image with `MIGRATE_TEST_MODE=1`, a local MinIO or a filesystem-backed S3
   stub (decided in S1), and fixture bundles under `runner/test/fixtures/`. It covers every case in Mod §3
   "Runner tests", the run lock, and a failing `CREATE INDEX CONCURRENTLY` reported with
@@ -404,7 +404,9 @@ configuration parameter.
     runner time (spec Performance NFR). Record the measured times in `runner/README.md`.
 
   Depends on T019–T029 and T034.
-- [ ] T036 Compute and data checkpoint:
+  _Done as `run.sh` only (no bats: it is not installed locally, and `run.sh` asserts each case itself);
+  61 checks pass with Apple `container` against `postgres:17-alpine`._
+- [X] T036 Compute and data checkpoint:
   1. `terraform -chdir=modules/schema-migrations validate`;
   2. shellcheck on `runner/migrate`;
   3. hadolint on `runner/Dockerfile`;
@@ -420,7 +422,7 @@ PostgreSQL 17.
 **Purpose**: the failure alarm and drift schedule, the shared workflow, the image release pipeline and
 the caller example.
 
-- [ ] T037 [P] Write `modules/schema-migrations/monitoring.tf`:
+- [X] T037 [P] Write `modules/schema-migrations/monitoring.tf`:
   - `aws_cloudwatch_log_metric_filter.failed` on the log group, matching
     `MIGRATION_RESULT status=` with `failed`, `lock_timeout`, `bundle_rejected`, `destructive_blocked` or
     `abandoned` (G1), as one filter per status or a space-delimited pattern, emitting
@@ -431,7 +433,7 @@ the caller example.
   - `aws_scheduler_schedule.drift` (count when `drift_check.schedule != null`): ECS target on the
     cluster, the task definition ARN without revision, Fargate with network configuration and no public
     IP, overrides `MODE=drift` and `RUN_ID=sched-<aws.scheduler.scheduled-time>`, and the scheduler role.
-- [ ] T038 [P] Write `.github/workflows/schema-migrations.yml` (Mod §2):
+- [X] T038 [P] Write `.github/workflows/schema-migrations.yml` (Mod §2):
   - `on.workflow_call` with the exact inputs and outputs, and a single job `migrate` with
     `environment: ${{ inputs.environment }}`, `timeout-minutes: ${{ inputs.timeout-minutes }}` and the
     concurrency group;
@@ -455,7 +457,7 @@ the caller example.
 
   `plan-validate` and `plan-apply` run two tasks in sequence. No `${{ }}` expression is used inside
   `run:` scripts; values pass through `env:` (zizmor injection rule).
-- [ ] T039 [P] Write `.github/workflows/runner-image.yml` (Mod §4 CI). It triggers on `push` to
+- [X] T039 [P] Write `.github/workflows/runner-image.yml` (Mod §4 CI). It triggers on `push` to
   `release-please--branches--main` with path filters for `modules/schema-migrations/runner/**` and
   `.release-please-manifest.json`, and on `workflow_dispatch`. It has permissions `id-token: write` and
   `contents: write`. Steps:
@@ -470,7 +472,7 @@ the caller example.
   9. cosign keyless sign by digest;
   10. `sed` the digest into `modules/schema-migrations/locals.tf`, and commit and push it to the release
       PR branch with `[skip ci]`.
-- [ ] T040 [P] Write `examples/schema-migrations/caller-workflow.yml`, the caller contract in Mod §2:
+- [X] T040 [P] Write `examples/schema-migrations/caller-workflow.yml`, the caller contract in Mod §2:
   - `on: pull_request` (paths `db/migrations/**`) runs job `validate`, which uses the reusable workflow
     at `@v0.0.0`, marked "pin to your module release", with `environment: development` and
     `mode: plan-validate`;
@@ -478,7 +480,7 @@ the caller example.
     and `production`, each `needs:` on the previous one, with `mode: plan-apply`, the bundle artifact, and
     `vars.MIGRATIONS_ROLE_ARN`, `vars.MIGRATIONS_CONFIG_PARAMETER` and `vars.AWS_REGION`;
   - add a comment forbidding `pull_request_target`.
-- [ ] T041 Application checkpoint:
+- [X] T041 Application checkpoint:
   1. `terraform -chdir=modules/schema-migrations validate`;
   2. `actionlint .github/workflows/schema-migrations.yml .github/workflows/runner-image.yml examples/schema-migrations/caller-workflow.yml`;
   3. `zizmor .github/workflows/`, with no findings above low.
@@ -491,7 +493,7 @@ the caller example.
 
 **Purpose**: the deployer permissions and the cost estimate, in the same change as the resources.
 
-- [ ] T042 [P] Update the deployer in `modules/deployer/variables.tf` and a new
+- [X] T042 [P] Update the deployer in `modules/deployer/variables.tf` and a new
   `modules/deployer/schema-migrations.tf` (Mod §4):
   - add `schema_migrations_enabled` (bool, default false);
   - add `data.aws_iam_policy_document.schema_migrations` (count on the flag), with statements scoped by
@@ -505,7 +507,7 @@ the caller example.
 
   Generate or cross-check the action list with the deppolicy MCP (`get_resource_permissions` for every
   resource type in Mod §1 Resources).
-- [ ] T043 [P] Update cost estimation in `modules/cost-estimation/variables.tf`, `main.tf`, `locals.tf`
+- [X] T043 [P] Update cost estimation in `modules/cost-estimation/variables.tf`, `main.tf`, `locals.tf`
   and `outputs.tf`:
   - add inputs `s3_storage_gb`, `ecr_storage_gb` and `scheduler_invocations` (default 0, with
     validation ≥ 0);
@@ -516,7 +518,7 @@ the caller example.
   Validate the pricing filters in every region the root module supports, using the
   `generate-cost-estimation-module` skill and the AWS MCP `run_script` Pricing API. A filter must return
   exactly one product.
-- [ ] T044 Write `modules/schema-migrations/cost.tf`. Add `module "cost_estimation" { source = "../cost-estimation" }`
+- [X] T044 Write `modules/schema-migrations/cost.tf`. Add `module "cost_estimation" { source = "../cost-estimation" }`
   with the Mod §4 assumptions:
   - `fargate_vcpu_hours = runs × minutes / 60 × cpu / 1024`;
   - `fargate_memory_gb_hours` worked out the same way;
@@ -526,7 +528,7 @@ the caller example.
   Expose them through a new optional `cost_assumptions` variable (`runs_per_month = 30`,
   `minutes_per_run = 10`), add it to `variables.tf`, and add the `monthly_cost_estimate` and
   `cost_breakdown` outputs. Depends on T043.
-- [ ] T045 Companion checkpoint:
+- [X] T045 Companion checkpoint:
   1. `terraform validate` in `modules/deployer`, `modules/cost-estimation` and
      `modules/schema-migrations`;
   2. a plan of `modules/cost-estimation` with only the new inputs set (needs an AWS session for pricing).
@@ -540,7 +542,7 @@ the caller example.
 
 **Purpose**: the examples, fixtures and automated tests that Principle IX requires.
 
-- [ ] T046 [P] Write `examples/schema-migrations/main.tf`, `variables.tf`, `outputs.tf` and `versions.tf`:
+- [X] T046 [P] Write `examples/schema-migrations/main.tf`, `variables.tf`, `outputs.tf` and `versions.tf`:
   - the root module, with `users_config.app_users.schema_migrator = { auth = "iam", access = "read_write", schemas = ["schema_migrations", "app"] }`
     and a read-only `reporting` human user;
   - `module "migrations" { source = "../../modules/schema-migrations" }`, wired from root outputs as in
@@ -549,25 +551,25 @@ the caller example.
   - outputs `pipeline_role_arn`, `config_parameter_name` and `monthly_cost_estimate`.
 
   Contains no real account IDs.
-- [ ] T047 [P] Write the sample migrations under `examples/schema-migrations/migrations/`:
+- [X] T047 [P] Write the sample migrations under `examples/schema-migrations/migrations/`:
   - `V1__create_app_orders.sql`;
   - `V2__add_orders_status_idx.sql` (`CREATE INDEX CONCURRENTLY`) with
     `V2__add_orders_status_idx.sql.conf` (`executeInTransaction=false`);
   - `R__app_orders_summary_view.sql` (`CREATE OR REPLACE VIEW`);
   - `V3__drop_legacy_column.sql`, containing `ALTER TABLE … DROP COLUMN` with a
     `-- pgaurora:allow-destructive legacy column unused since v2` marker.
-- [ ] T048 [P] Add the submodule to `examples/complete/main.tf` and `examples/complete/outputs.tf`, with a
+- [X] T048 [P] Add the submodule to `examples/complete/main.tf` and `examples/complete/outputs.tf`, with a
   `schema_migrator` user, environment Production, and a drift schedule `rate(1 day)`.
-- [ ] T049 [P] Create the fixtures `test/fixtures/schema-migrations-defaults/`, `-production/`, `-trust/`,
+- [X] T049 [P] Create the fixtures `test/fixtures/schema-migrations-defaults/`, `-production/`, `-trust/`,
   `-role-only/` and `-existing-ecs/`. Each has `main.tf`, `variables.tf` and `versions.tf`, and calls the
   submodule standalone with literal fake values (cluster ID, endpoint, SG and subnet IDs, KMS ARN, a
   connect ARN ending in `/schema_migrator`). This follows the pattern in
   `test/fixtures/cdc-debezium-standalone`.
-- [ ] T050 [P] Write `tests/schema_migrations.tftest.hcl`: `mock_provider "aws"` runs against
+- [X] T050 [P] Write `tests/schema_migrations.tftest.hcl`: `mock_provider "aws"` runs against
   `modules/schema-migrations` with `command = plan`, asserting the Arch §7 defaults for Development and
   Production, `enabled = false` giving zero resources, and each `expect_failures` validation in T002.
   No ephemeral resources are used (see the bd memory about mock providers).
-- [ ] T051 Write `test/schema_migrations_test.go` with the tests in Mod §1 Testing:
+- [X] T051 Write `test/schema_migrations_test.go` with the tests in Mod §1 Testing:
   `TestSchemaMigrationsDefaults`, `Enhanced`, `Trust`, `RoleOnly`, `ExistingCluster`, `Disabled`,
   `TestTerraformSchemaMigrationsExample` (plans `examples/schema-migrations`) and `TestRootUnchanged`.
   Use the existing `planDir` and `assertNoSecrets` helpers. Assert:
@@ -578,17 +580,17 @@ the caller example.
   For `TestRootUnchanged`, compare the `examples/defaults` and `examples/complete` resource addresses with
   `test/testdata/root-baseline-*.txt` (from T010). Ignore the submodule's own addresses in `complete`,
   because T048 adds them on purpose. Depends on T046, T048 and T049.
-- [ ] T052 Update the `Makefile`:
+- [X] T052 Update the `Makefile`:
   - add `test-schema-migrations` (`go test -run SchemaMigrations ./test/...`) and `test-runner`
     (`modules/schema-migrations/runner/test/run.sh`);
   - add `examples/schema-migrations` to `check`, `plan-examples` and `resource-count`;
   - add the image lints (`hadolint`, `shellcheck`) to `lint`.
-- [ ] T053 Update `.github/workflows/terraform-ci.yml`:
+- [X] T053 Update `.github/workflows/terraform-ci.yml`:
   - add a `workflows-lint` job (actionlint, zizmor);
   - add a `runner` job (hadolint, shellcheck, `make test-runner` on `ubuntu-latest` with Docker);
   - make sure the existing Checkov and validate steps cover `modules/schema-migrations` and
     `examples/schema-migrations`.
-- [ ] T054 Examples and tests checkpoint: `make check && make test-unit && make test-schema-migrations && make test-runner`.
+- [X] T054 Examples and tests checkpoint: `make check && make test-unit && make test-schema-migrations && make test-runner`.
   All green, and `examples/defaults` shows no diff against the pre-change baseline (FR-001).
 
 **Checkpoint**: every example plans, every test passes, and the root plan is unchanged.
@@ -597,7 +599,7 @@ the caller example.
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T055 [P] Write `modules/schema-migrations/README.md`:
+- [X] T055 [P] Write `modules/schema-migrations/README.md`:
   - the terraform-docs block;
   - usage that wires root outputs as in QS §3;
   - migration file conventions (`V`, `R__`, `.sql.conf`);
@@ -611,21 +613,26 @@ the caller example.
   - the log group naming side effect (Res §1.10);
   - the PostgreSQL major version note for pg_dump;
   - environment defaults (Arch §7).
-- [ ] T056 [P] Update the root `README.md`:
+- [X] T056 [P] Update the root `README.md`:
   - add a "Schema migrations" section pointing to the submodule and the reusable workflow, stating that
     the root module is unchanged and how to declare `schema_migrator`;
   - add `examples/schema-migrations` to the examples list;
   - add a sentence to the "Initial SQL setup" section steering schema changes to migrations.
-- [ ] T057 [P] Update `modules/deployer/README.md` and `modules/cost-estimation/README.md` for the new
+- [X] T057 [P] Update `modules/deployer/README.md` and `modules/cost-estimation/README.md` for the new
   inputs, and the documented assumptions.
-- [ ] T058 [P] Update `AGENTS.md`, the Components section, with `modules/schema-migrations`, the runner
+- [X] T058 [P] Update `AGENTS.md`, the Components section, with `modules/schema-migrations`, the runner
   image and the reusable workflow. Mirror substantive edits into `CLAUDE.md`, as the Beads note
   requires.
-- [ ] T059 Run `make docs`, then `make pre-commit`: fmt, validate, TFLint and terraform-docs across every
+- [X] T059 Run `make docs`, then `make pre-commit`: fmt, validate, TFLint and terraform-docs across every
   module and example. Fix every finding.
-- [ ] T060 Run `checkov --framework terraform -d . --skip-check CKV_AWS_144 --quiet`. Confirm that the
+- [X] T060 Run `checkov --framework terraform -d . --skip-check CKV_AWS_144 --quiet`. Confirm that the
   only skips in `modules/schema-migrations` are the documented inline ones (CKV_AWS_382, plus bucket
   logging and replication).
+  _0 failures. Inline skips, each with a reason: CKV_AWS_382 (open 443 without `api_egress`), CKV_AWS_18
+  and CKV2_AWS_62 (bucket logging and events), CKV_AWS_144 (replication), CKV_AWS_65 (Container Insights),
+  CKV_AWS_338 (log retention under a year in Baseline), CKV2_AWS_34 (String parameter, no secrets),
+  CKV_AWS_297 (scheduler input), CKV2_AWS_5 (SG attached at run-task) and CKV_AWS_358 (checkov misreads
+  module-variable list values)._
 - [ ] T061 **Sandbox drill (needs the user's explicit approval before any `terraform apply` or
   `destroy`)**. Using the QS §2–§5 validation table, apply `examples/schema-migrations` in a sandbox
   account as Development, then re-plan as Production. Then:

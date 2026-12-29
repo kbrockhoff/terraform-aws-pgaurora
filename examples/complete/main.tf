@@ -42,9 +42,11 @@ module "main" {
 
   users_config = {
     app_users = {
-      app_rw     = { access = "read_write" }
-      app_ro     = { access = "read_only" }
-      legacy_app = { access = "read_write", auth = "password" }
+      app_rw = { access = "read_write" }
+      # Migration role for modules/schema-migrations below: owns the objects it creates
+      schema_migrator = { access = "read_write", schemas = ["schema_migrations", "public"] }
+      app_ro          = { access = "read_only" }
+      legacy_app      = { access = "read_write", auth = "password" }
     }
     human_users = {
       dba     = { access = "read_write" }
@@ -75,4 +77,55 @@ module "main" {
   }
 
   cost_estimation_config = var.cost_estimation_config
+}
+
+data "aws_caller_identity" "current" {}
+
+# GitOps schema migrations for the cluster (modules/schema-migrations); the root module is unchanged
+module "migrations" {
+  source = "../../modules/schema-migrations"
+
+  providers = {
+    aws         = aws
+    aws.pricing = aws.pricing
+  }
+
+  enabled          = var.enabled
+  name_prefix      = var.name_prefix
+  tags             = var.tags
+  data_tags        = var.data_tags
+  environment_type = var.environment_type
+  instance_name    = "app"
+
+  database = {
+    cluster_id           = module.main.cluster_id
+    writer_endpoint      = module.main.writer_endpoint
+    port                 = module.main.port
+    database_name        = module.main.database_name
+    security_group_id    = module.main.security_group_id
+    migrator_connect_arn = module.main.app_user_connect_arns["schema_migrator"]
+  }
+  network = {
+    vpc_id     = module.main.vpc_id
+    subnet_ids = module.main.subnet_ids
+  }
+  kms_key_arn     = module.main.kms_key_arn
+  managed_schemas = ["public"]
+
+  # Production only: the caller's production environment, behind its required reviewers
+  pipeline_identity = {
+    oidc_provider_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:oidc-provider/token.actions.githubusercontent.com"
+    subjects          = ["repo:example-org/example-app:environment:production"]
+  }
+
+  alarms = {
+    sns_topic_arn = module.main.alarm_topic_arn
+  }
+  retention = {
+    # Matches compliance_config.audit_logging_enabled above
+    extended = true
+  }
+  drift_check = {
+    schedule = "rate(1 day)"
+  }
 }

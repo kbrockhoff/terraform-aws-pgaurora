@@ -283,7 +283,7 @@ No principle needs a deviation entry.
          `SET lock_timeout=…; SET statement_timeout=…`. `initSql` is removed in Flyway 13 (enriched).
 
        Afterwards, `pg_dump --schema-only --lock-wait-timeout=<lock_timeout> -n <managed schemas>` writes the snapshot to
-       `snapshots/<run-id>/schema.sql` and `snapshots/latest.sql` (FR-028).
+       `snapshots/runs/<run-id>/schema.sql` and `snapshots/latest.sql` (FR-028).
      - **repair**: `flyway repair`. The run row records `mode=repair` and the checksums it changed (FR-007).
      - **drift**: compares `pg_dump --schema-only` with `snapshots/latest.sql` and reports any difference as
        `status=drift`.

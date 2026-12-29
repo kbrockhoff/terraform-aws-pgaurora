@@ -106,6 +106,12 @@ jobs:
         for module in modules/*/; do
           # Skip when the repository has no submodules (glob stays unexpanded)
           [ -d "$module" ] || continue
+          # A submodule that needs an aliased provider (aws.pricing) cannot validate on its own;
+          # it is validated through test/fixtures below
+          if grep -qs configuration_aliases "$module/versions.tf"; then
+            echo "Skipping $module (validated through test/fixtures)"
+            continue
+          fi
           echo "Validating $module"
           cd "$module"
           terraform validate
@@ -114,7 +120,7 @@ jobs:
 
     - name: Terraform Init (Examples)
       run: |
-        for example in examples/*/; do
+        for example in examples/*/ test/fixtures/*/; do
           echo "Initializing $example"
           cd "$example"
           terraform init -backend=false
@@ -123,12 +129,57 @@ jobs:
 
     - name: Terraform Validate (Examples)
       run: |
-        for example in examples/*/; do
+        for example in examples/*/ test/fixtures/*/; do
           echo "Validating $example"
           cd "$example"
           terraform validate
           cd - > /dev/null
         done
+
+  # The schema migrations workflows, the runner scripts and its Dockerfile
+  workflows-lint:
+    name: Workflow and Runner Lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+
+    - name: actionlint
+      run: |
+        bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+        ./actionlint -color .github/workflows/*.yml examples/schema-migrations/caller-workflow.yml
+
+    - name: zizmor
+      run: pipx run zizmor==1.33.1 --min-severity medium .github/workflows/schema-migrations.yml .github/workflows/runner-image.yml examples/schema-migrations/caller-workflow.yml
+
+    - name: shellcheck
+      run: shellcheck -s sh modules/schema-migrations/runner/migrate modules/schema-migrations/runner/test/*.sh
+
+    - name: hadolint
+      uses: hadolint/hadolint-action@v3.5.0
+      with:
+        dockerfile: modules/schema-migrations/runner/Dockerfile
+
+  # Builds the runner image and runs it against PostgreSQL 17 (matches `make test-runner`)
+  runner:
+    name: Migration Runner Tests
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+
+    - name: Runner tests
+      env:
+        ENGINE: docker
+      run: modules/schema-migrations/runner/test/run.sh
 
   terraform-tests:
     name: Terraform Tests

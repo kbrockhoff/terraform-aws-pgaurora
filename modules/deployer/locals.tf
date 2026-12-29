@@ -17,6 +17,7 @@ locals {
     local.cdc_enabled ? { cdc-common = data.aws_iam_policy_document.cdc_common[0].json } : {},
     local.cdc_dms ? { cdc-dms = data.aws_iam_policy_document.cdc_dms[0].json } : {},
     local.cdc_debezium ? { cdc-debezium = data.aws_iam_policy_document.cdc_debezium[0].json } : {},
+    local.schema_migrations_enabled ? { schema-migrations = data.aws_iam_policy_document.schema_migrations[0].json } : {},
   ) : {}
 
   # ---- Change data capture ----
