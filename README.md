@@ -288,6 +288,14 @@ stream read, table write, the dead-letter bucket, logs and the KMS key. Where La
 account's S3 Tables analytics integration, grant the role `ALL` on the raw table (Lake Formation vends
 write credentials only to such a principal) and `DESCRIBE` on its namespace.
 
+For `dms`, the module creates the namespace and the raw table during apply, so on a first deployment the
+grants can only be made after that apply. Make them before Firehose's one-hour retry window ends; records
+that reach the dead-letter bucket meanwhile must be replayed onto the stream. Alternatively, create the
+namespace and table beforehand from `modules/cdc-dms/schemas/dms-raw-table.json` with the module's KMS key,
+grant the role, then apply: the module keeps a table that already exists. For `debezium`, the channel
+creates the table on its first delivery, so before applying grant the role `DESCRIBE` and
+`CREATE_TABLE` on the namespace and `ALL` on all of its tables (the wildcard table grant).
+
 What applies in every mode but `none`:
 
 - **Scale to zero becomes a 0.5 ACU floor.** Aurora does not pause a Serverless v2 writer while logical

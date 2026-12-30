@@ -20,7 +20,8 @@ data "aws_caller_identity" "current" {}
 
 # Role Data Firehose writes the raw table with. In practice it is created, together with any Lake Formation
 # grants on the table, by the process that manages your data lake; the module only attaches its
-# delivery policy to it.
+# delivery policy to it. In an account where Lake Formation governs S3 Tables, also grant the role on
+# the namespace and raw table as the root README's "Change data capture" section describes.
 resource "aws_iam_role" "lake_writer" {
   name = "${var.name_prefix}-lake-writer"
   assume_role_policy = jsonencode({
