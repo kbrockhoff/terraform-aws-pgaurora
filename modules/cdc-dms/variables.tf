@@ -108,6 +108,16 @@ variable "table_bucket_arn" {
   type        = string
 }
 
+variable "table_writer_role_arn" {
+  description = <<-EOT
+    ARN of the externally managed IAM role Data Firehose uses to write the raw table. Its trust policy must
+    allow firehose.amazonaws.com; Lake Formation grants on the table, when Lake Formation governs the
+    account's S3 Tables integration, are managed outside this module. The module attaches the delivery
+    policy (stream read, transform invoke, table write, dead-letter bucket, logs, KMS) to it.
+  EOT
+  type        = string
+}
+
 variable "tables" {
   description = "Tables to capture: whole schemas, schema.table entries, or all = true for every table in the database"
   type = object({
@@ -129,8 +139,6 @@ variable "tables" {
 variable "delivery" {
   description = <<-EOT
     Raw table and stream settings. Null values take the environment defaults.
-    catalog_access: lake_formation (default) when the account's S3 Tables analytics integration is managed
-    by Lake Formation, so the module grants the Firehose role on the table; iam when it is not.
   EOT
   type = object({
     namespace                 = optional(string)
@@ -139,14 +147,8 @@ variable "delivery" {
     stream_retention_hours    = optional(number)
     subscriber_principal_arns = optional(list(string), [])
     remove_table_on_destroy   = optional(bool, false)
-    catalog_access            = optional(string, "lake_formation")
   })
   default = {}
-
-  validation {
-    condition     = contains(["lake_formation", "iam"], var.delivery.catalog_access)
-    error_message = "delivery.catalog_access must be lake_formation or iam."
-  }
 }
 
 variable "replication" {

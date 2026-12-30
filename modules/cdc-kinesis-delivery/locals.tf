@@ -15,6 +15,12 @@ locals {
   use_channel  = var.enabled && var.delivery_method == "channel"
   use_firehose = var.enabled && var.delivery_method == "firehose"
 
+  # Externally managed role that writes the table; the module only attaches its delivery policy to it
+  writer_role_arn  = var.table_writer_role_arn
+  writer_role_name = element(split("/", var.table_writer_role_arn), length(split("/", var.table_writer_role_arn)) - 1)
+  # Named per cluster and pipeline, so one role can serve several pipelines
+  writer_policy_name = "${local.base_name}-delivery"
+
   # Per pipeline and method, so switching never creates a name that still exists
   log_group_name = "/aws/cdc/${var.name_prefix}/${var.pipeline}/${var.delivery_method}"
 

@@ -13,6 +13,7 @@ module "delivery" {
 
   kms_key_arn               = var.kms_key_arn
   table_bucket_arn          = var.table_bucket_arn
+  table_writer_role_arn     = var.table_writer_role_arn
   namespace                 = local.namespace
   table_name                = var.delivery.table_name
   schema_definition         = file("${path.module}/schemas/debezium-raw.json")

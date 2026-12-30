@@ -5,8 +5,9 @@
 # ----
 
 # ---- cdc-common: Kinesis stream and channel, schema registry, S3 Tables, dead-letter bucket and
-# CDC log groups. Each mode policy carries its own delivery roles (Debezium: channel; DMS: Firehose
-# and its record transform). ----
+# CDC log groups, and the delivery policy on the externally managed table writer roles. Each mode
+# policy passes the writer roles to its delivery service (Debezium: Kinesis channel; DMS: Firehose)
+# and carries the DMS record transform role. ----
 
 data "aws_iam_policy_document" "cdc_common" {
   #checkov:skip=CKV_AWS_356:Cloud Control, kinesis:DescribeLimits and ec2:Describe* have no resource-level support
@@ -206,13 +207,26 @@ data "aws_iam_policy_document" "cdc_common" {
       ]
     }
   }
+
+  # The table writer roles are created outside the module; it only manages its inline delivery policy
+  # (<prefix>-cdc-<mode>-delivery) on them
+  statement {
+    sid    = "IamTableWriterRolePolicy"
+    effect = "Allow"
+    actions = [
+      "iam:DeleteRolePolicy",
+      "iam:GetRolePolicy",
+      "iam:PutRolePolicy",
+    ]
+    resources = var.cdc_table_writer_role_arns
+  }
 }
 
 # ---- cdc-dms: replication instance, task, endpoints, certificate, subnet group, event
 # subscriptions, the Firehose delivery with its record transform, and their roles ----
 
 data "aws_iam_policy_document" "cdc_dms" {
-  #checkov:skip=CKV_AWS_356:dms:Describe* and the Lake Formation grant actions have no resource-level support
+  #checkov:skip=CKV_AWS_356:dms:Describe* has no resource-level support
   #checkov:skip=CKV_AWS_111:DMS instance, task, endpoint and certificate ARNs carry generated IDs, so writes are scoped to the account and region
   count = local.cdc_dms ? 1 : 0
 
@@ -227,31 +241,8 @@ data "aws_iam_policy_document" "cdc_dms" {
       "dms:DescribeReplicationInstances",
       "dms:DescribeReplicationSubnetGroups",
       "dms:DescribeReplicationTasks",
-      "lakeformation:GetDataLakeSettings",
-      "lakeformation:GrantPermissions",
-      "lakeformation:ListPermissions",
-      "lakeformation:RevokePermissions",
     ]
     resources = ["*"]
-  }
-
-  # Lake Formation reads the raw table's catalog entries when granting the Firehose role on them
-  statement {
-    sid    = "GlueS3TablesCatalog"
-    effect = "Allow"
-    actions = [
-      "glue:GetCatalog",
-      "glue:GetDatabase",
-      "glue:GetTable",
-    ]
-    resources = concat(
-      ["${local.glue_arn}:catalog", "${local.glue_arn}:catalog/s3tablescatalog"],
-      flatten([for b in local.cdc_table_bucket_names : [
-        "${local.glue_arn}:catalog/s3tablescatalog/${b}",
-        "${local.glue_arn}:database/s3tablescatalog/${b}/*",
-        "${local.glue_arn}:table/s3tablescatalog/${b}/*/*",
-      ]]),
-    )
   }
 
   statement {
@@ -341,7 +332,7 @@ data "aws_iam_policy_document" "cdc_dms" {
     ]
   }
 
-  # The module's secret and Kinesis roles, plus the account-level roles DMS requires by name
+  # The module's secret, Kinesis and transform roles, plus the account-level roles DMS requires by name
   # (created only when cdc_config.dms.create_dms_service_roles is true)
   statement {
     sid    = "IamDmsRoles"
@@ -362,7 +353,6 @@ data "aws_iam_policy_document" "cdc_dms" {
       "iam:UpdateAssumeRolePolicy",
     ]
     resources = [
-      "${local.iam_arn}:role/${local.cdc_dms_name}-firehose",
       "${local.iam_arn}:role/${local.cdc_dms_name}-kinesis",
       "${local.iam_arn}:role/${local.cdc_dms_name}-secrets",
       "${local.iam_arn}:role/${local.cdc_dms_name}-transform",
@@ -405,12 +395,12 @@ data "aws_iam_policy_document" "cdc_dms" {
       values   = ["dms.amazonaws.com", "dms.${var.region}.amazonaws.com"]
     }
   }
-  # The delivery roles of the shared delivery submodule
+  # The externally managed table writer roles, used by the Firehose delivery
   statement {
     sid       = "IamPassRoleToFirehose"
     effect    = "Allow"
     actions   = ["iam:PassRole"]
-    resources = ["${local.iam_arn}:role/${local.cdc_dms_name}-firehose"]
+    resources = var.cdc_table_writer_role_arns
     condition {
       test     = "StringEquals"
       variable = "iam:PassedToService"
@@ -550,7 +540,6 @@ data "aws_iam_policy_document" "cdc_debezium" {
       "iam:UpdateAssumeRolePolicy",
     ]
     resources = [
-      "${local.iam_arn}:role/${local.cdc_dbz_name}-channel",
       "${local.iam_arn}:role/${local.cdc_dbz_name}-ecr",
       "${local.iam_arn}:role/${local.cdc_dbz_name}-execution",
       "${local.iam_arn}:role/${local.cdc_dbz_name}-redeploy",
@@ -608,12 +597,12 @@ data "aws_iam_policy_document" "cdc_debezium" {
       values   = ["ecs.amazonaws.com"]
     }
   }
-  # The Kinesis channel role (shared delivery submodule)
+  # The externally managed table writer roles, used as the Kinesis channel's service execution role
   statement {
     sid       = "IamPassRoleToKinesis"
     effect    = "Allow"
     actions   = ["iam:PassRole"]
-    resources = ["${local.iam_arn}:role/${local.cdc_dbz_name}-channel"]
+    resources = var.cdc_table_writer_role_arns
     condition {
       test     = "StringEquals"
       variable = "iam:PassedToService"

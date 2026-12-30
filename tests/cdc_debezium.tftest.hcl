@@ -40,8 +40,9 @@ variables {
     vpc_id     = "vpc-1"
     subnet_ids = ["subnet-a", "subnet-b"]
   }
-  kms_key_arn      = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
-  table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+  kms_key_arn           = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+  table_bucket_arn      = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+  table_writer_role_arn = "arn:aws:iam::123456789012:role/test-writer"
 }
 
 run "development_defaults" {

@@ -1,36 +1,7 @@
 # ----
-# Service execution role the channel assumes to read the stream and write the table
+# Delivery policy on the channel's service execution role (table_writer_role_arn). The role, its trust
+# policy and any Lake Formation grants are managed outside this module.
 # ----
-
-data "aws_iam_policy_document" "channel_assume" {
-  count = local.use_channel ? 1 : 0
-
-  statement {
-    effect  = "Allow"
-    actions = ["sts:AssumeRole"]
-    principals {
-      type        = "Service"
-      identifiers = ["kinesis.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [local.account_id]
-    }
-  }
-}
-
-resource "aws_iam_role" "channel" {
-  count = local.use_channel ? 1 : 0
-
-  name               = "${local.base_name}-channel"
-  description        = "Kinesis channel delivering ${local.stream_name} to S3 Tables"
-  assume_role_policy = data.aws_iam_policy_document.channel_assume[0].json
-
-  tags = merge(var.tags, {
-    Name = "${local.base_name}-channel"
-  })
-}
 
 data "aws_iam_policy_document" "channel" {
   count = local.use_channel ? 1 : 0
@@ -130,7 +101,7 @@ data "aws_iam_policy_document" "channel" {
 resource "aws_iam_role_policy" "channel" {
   count = local.use_channel ? 1 : 0
 
-  name   = "delivery"
-  role   = aws_iam_role.channel[0].id
+  name   = local.writer_policy_name
+  role   = local.writer_role_name
   policy = data.aws_iam_policy_document.channel[0].json
 }

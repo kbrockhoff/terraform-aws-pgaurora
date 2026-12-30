@@ -521,6 +521,11 @@ variable "cdc_config" {
     With logical replication on, Aurora keeps Serverless v2 writers at 0.5 ACU instead of pausing.
     Attributes:
     - table_bucket_arn: S3 table bucket for the raw table. Required for dms and debezium, rejected otherwise.
+    - table_writer_role_arn: IAM role that writes the raw table, created outside the module with any Lake
+      Formation grants on the table (Lake Formation is not configured by this module). Its trust policy must
+      allow firehose.amazonaws.com (dms) or kinesis.amazonaws.com (debezium). The module attaches an inline
+      policy named <name_prefix>-cdc-<mode>-delivery with the delivery access. Required for dms and debezium,
+      rejected otherwise.
     - tables: what to capture. schemas (default ["public"]) and tables ("schema.table"), or all = true.
     - initial_snapshot: emit the existing rows before streaming changes.
     - wal_keep_size_gb: WAL kept for a lagging slot before it is invalidated. Null uses the environment
@@ -534,15 +539,14 @@ variable "cdc_config" {
     - remove_tables_on_destroy: delete the raw table when the pipeline is destroyed.
     CDC alarms follow alarms_config.enabled and go to the module's alarm topic.
     - dms: instance_class, multi_az, create_dms_service_roles (the account-level dms-vpc-role and
-      dms-cloudwatch-logs-role; set false when they already exist), catalog_access: lake_formation
-      (default) when Lake Formation manages the account's S3 Tables analytics integration, so the
-      module grants the Firehose role on the raw table (the deployer must be allowed to grant), or iam.
+      dms-cloudwatch-logs-role; set false when they already exist).
     - debezium: image_tag, cpu, memory, create_pull_through_cache_rule, image_repository_prefix,
       redeploy_schedule.
   EOT
   type = object({
-    mode             = optional(string, "none")
-    table_bucket_arn = optional(string)
+    mode                  = optional(string, "none")
+    table_bucket_arn      = optional(string)
+    table_writer_role_arn = optional(string)
     tables = optional(object({
       schemas = optional(list(string), ["public"])
       tables  = optional(list(string), [])
@@ -564,7 +568,6 @@ variable "cdc_config" {
       instance_class           = optional(string)
       multi_az                 = optional(bool)
       create_dms_service_roles = optional(bool, true)
-      catalog_access           = optional(string, "lake_formation")
     }), {})
     debezium = optional(object({
       image_tag                      = optional(string)
@@ -582,11 +585,6 @@ variable "cdc_config" {
     condition     = contains(["none", "external", "dms", "debezium"], var.cdc_config.mode)
     error_message = "cdc_config.mode must be one of: none, external, dms, debezium."
   }
-  validation {
-    condition     = contains(["lake_formation", "iam"], var.cdc_config.dms.catalog_access)
-    error_message = "cdc_config.dms.catalog_access must be lake_formation or iam."
-  }
-
 
   validation {
     condition = (
@@ -600,6 +598,20 @@ variable "cdc_config" {
       "^arn:aws[a-z-]*:s3tables:[a-z0-9-]+:[0-9]{12}:bucket/[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$", coalesce(var.cdc_config.table_bucket_arn, "x")
     ))
     error_message = "cdc_config.table_bucket_arn must be an S3 table bucket ARN (arn:aws:s3tables:<region>:<account>:bucket/<name>)."
+  }
+
+  validation {
+    condition = (
+      contains(["dms", "debezium"], var.cdc_config.mode) ? var.cdc_config.table_writer_role_arn != null : var.cdc_config.table_writer_role_arn == null
+    )
+    error_message = "cdc_config.table_writer_role_arn is required when mode is dms or debezium, and must be null otherwise."
+  }
+
+  validation {
+    condition = var.cdc_config.table_writer_role_arn == null || can(regex(
+      "^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\\w+=,.@/-]+$", coalesce(var.cdc_config.table_writer_role_arn, "x")
+    ))
+    error_message = "cdc_config.table_writer_role_arn must be an IAM role ARN (arn:aws:iam::<account>:role/<name>)."
   }
 
   validation {

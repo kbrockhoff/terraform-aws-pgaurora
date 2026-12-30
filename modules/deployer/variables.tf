@@ -87,6 +87,22 @@ variable "cdc_table_bucket_arns" {
   }
 }
 
+variable "cdc_table_writer_role_arns" {
+  description = "Externally managed IAM roles that write the CDC raw tables (cdc_config.table_writer_role_arn). The deployer may pass them to Data Firehose (dms) or Kinesis (debezium) and manage the module's inline delivery policy on them, but not create, delete or change their trust. Required when cdc_modes is not empty. Lake Formation is managed outside the module, so the deployer gets no Lake Formation permissions."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for a in var.cdc_table_writer_role_arns : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\\w+=,.@/-]+$", a))])
+    error_message = "cdc_table_writer_role_arns must be IAM role ARNs."
+  }
+
+  validation {
+    condition     = length(var.cdc_modes) == 0 || length(var.cdc_table_writer_role_arns) > 0
+    error_message = "cdc_table_writer_role_arns is required when cdc_modes is not empty."
+  }
+}
+
 variable "schema_migrations_enabled" {
   description = "Add the policy for modules/schema-migrations instances (named <name_prefix>-<instance>-migrate): ECS cluster and task definition, artifact bucket, roles, ECR pull-through cache, run configuration parameter, metric filters and the drift schedule. The security group, log group and alarm are covered by the network and main policies."
   type        = bool
