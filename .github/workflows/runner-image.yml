@@ -2,7 +2,7 @@
 # modules/schema-migrations/locals.tf on the release-please branch, so each module release runs the
 # image built from its own source (specs/003-schema-migrations/modules.md section 4).
 #
-# Needs the repository variable ECR_PUBLIC_PUSH_ROLE_ARN: a role trusted only for this repository's
+# Needs the repository secret ECR_PUBLIC_PUSH_ROLE_ARN: a role trusted only for this repository's
 # release-please branch and workflow_dispatch on main, allowed to push to public.ecr.aws/kbrockhoff/pgaurora-migrator.
 
 name: Runner image
@@ -99,7 +99,7 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: ${{ vars.ECR_PUBLIC_PUSH_ROLE_ARN }}
+          role-to-assume: ${{ secrets.ECR_PUBLIC_PUSH_ROLE_ARN }}
           aws-region: us-east-1
 
       - name: Log in to ECR Public
