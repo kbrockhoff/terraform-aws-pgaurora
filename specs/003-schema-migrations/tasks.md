@@ -150,7 +150,7 @@ runner depends on. The spikes need Docker only; no AWS account is required, exce
      `ecr-public:GetAuthorizationToken`, `sts:GetServiceBearerToken` and the ECR Public push actions on
      that repository only. Add it to `terraform-aws-cicdrole`, or document the manual steps in
      `modules/schema-migrations/runner/README.md`.
-  3. Set the repository variable `ECR_PUBLIC_PUSH_ROLE_ARN`.
+  3. Set the repository secret `ECR_PUBLIC_PUSH_ROLE_ARN`.
   4. Build the S1 image and push it once as `v0.0.0-bootstrap`.
   5. Record the alias and digest in `modules/schema-migrations/locals.tf` (T003).
 - [X] T010 Record the root plan baseline for FR-001:
@@ -467,7 +467,7 @@ the caller example.
   3. build `linux/arm64,linux/amd64` with `--provenance=true --sbom=true`;
   4. scan with Trivy (fail on HIGH and CRITICAL; ignore unfixed);
   5. check the size;
-  6. configure-aws-credentials in us-east-1 with `vars.ECR_PUBLIC_PUSH_ROLE_ARN`;
+  6. configure-aws-credentials in us-east-1 with `secrets.ECR_PUBLIC_PUSH_ROLE_ARN`;
   7. log in to ECR Public;
   8. push `v<version>`;
   9. cosign keyless sign by digest;
