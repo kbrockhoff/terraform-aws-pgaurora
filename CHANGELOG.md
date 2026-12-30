@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.3.0](https://github.com/kbrockhoff/terraform-aws-pgaurora/compare/v0.2.0...v0.3.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cdc:** dms and debezium pipelines require cdc_config.table_writer_role_arn, and cdc_config.dms.catalog_access is removed. Applying destroys the module-created -firehose/-channel role and its Lake Formation grants; grant the supplied role (ALL on the table, DESCRIBE on the namespace) before applying. The deployer module requires cdc_table_writer_role_arns when cdc_modes is set.
+
+### Features
+
+* **network:** find VPC and subnets by NetworkTags in every module ([a8006a8](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/a8006a8a5ee2f5c1ae284ffdf4ca7da39f880f76))
+* **schema-migrations:** add GitOps schema migrations submodule, runner and shared workflow ([e0337ab](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/e0337ab4b2f14e92e8d7c6baa27b53b847eea1cf))
+* **schema-migrations:** GitOps schema migrations submodule, runner and shared workflow ([34e402f](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/34e402f214a229078ee7bd44eb57187f516eb14b))
+
+
+### Bug Fixes
+
+* **cdc:** take the S3 Tables writer role from a variable and drop Lake Formation config ([5059606](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/505960612f9b1f8f33cc1dfec78438419b9eb0f8))
+* **runner:** apply Alpine security updates in the migration runner image ([78583a9](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/78583a9ec3fc024578df52ef28f81345456c299f))
+* **runner:** apply Alpine security updates in the migration runner image ([b8d3755](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/b8d375588fa4b109934b8da9fd8d2e0ad6cb0b01))
+* **runner:** read the ECR Public push role ARN from a repository secret ([0c58c39](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/0c58c39d9a382f189e1b175591874998b37519d3))
+* **runner:** read the ECR Public push role ARN from a repository secret ([c2fd6b5](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/c2fd6b593a275a2d55950ee25692fc67cbc2d525))
+* **schema-migrations:** address PR [#5](https://github.com/kbrockhoff/terraform-aws-pgaurora/issues/5) review findings ([f9cda2f](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/f9cda2fcb08b300ea5c42372f1b8409b8d33a9e3))
+* **schema-migrations:** CI failures in runner tests, hadolint and enabled=false ([465b582](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/465b582411b60f659a757fe2e1ba0c0330c65e2c))
+* **schema-migrations:** let runner tests read results written with umask 077 ([1c94544](https://github.com/kbrockhoff/terraform-aws-pgaurora/commit/1c945448ce4089cc75d8d468bdbf6331a6185b12))
+
 ## [0.2.0](https://github.com/kbrockhoff/terraform-aws-pgaurora/compare/v0.1.0...v0.2.0) (2026-12-29)
 
 
