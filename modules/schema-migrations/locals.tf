@@ -87,7 +87,7 @@ locals {
   # until the bootstrap image is published (tasks.md T009).
   image_registry_alias = "kbrockhoff"
   image_repository     = "pgaurora-migrator"
-  image_digest         = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  image_digest         = "sha256:01809361194530742828af688c6019b58f39480bda8012b2d48888373f6605d0"
   cached_image         = "${local.account_id}.dkr.ecr.${local.region}.${local.dns_suffix}/${local.repository_prefix}/${local.image_registry_alias}/${local.image_repository}@${local.image_digest}"
   image_uri            = coalesce(var.runner.image_uri, local.cached_image)
   use_pull_through     = var.runner.image_uri == null
