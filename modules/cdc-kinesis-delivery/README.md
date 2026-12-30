@@ -17,16 +17,19 @@ It takes change records from a pipeline and lands them in an S3 Tables table, by
   type the Iceberg columns
 - a Kinesis channel (`awscc_kinesis_channel`) delivering to `<namespace>.<table_name>` in the table bucket,
   with ZSTD compression, hourly partitions on `partition_source_column` (a top-level date-time field; the
-  channel rejects nested ones) and `data_freshness_seconds` buffering, and its IAM role
+  channel rejects nested ones) and `data_freshness_seconds` buffering, as `table_writer_role_arn`
 
 `firehose` adds:
 
 - a Python Lambda (`firehose.transform_source_path`, outside the VPC) that turns each record into one row
 - a Data Firehose stream reading the Kinesis stream and writing `<namespace>.<table_name>` through the
   account's S3 Tables catalog integration (`s3tablescatalog/<bucket>`), backing failed rows up to the
-  dead-letter bucket, and its IAM role
-- the table, created at apply from `firehose.table_metadata_json`, and Lake Formation grants for the
-  Firehose role on it when `firehose.catalog_access = "lake_formation"`
+  dead-letter bucket, as `table_writer_role_arn`
+- the table, created at apply from `firehose.table_metadata_json`
+
+The writer role is not created here: it comes from outside with its trust policy and any Lake Formation
+grants, and the module attaches the inline policy `<name_prefix>-cdc-<pipeline>-delivery` to it. Lake
+Formation is not configured by this module.
 
 The namespace is created at apply time (`scripts/table-lifecycle.sh`, AWS CLI), and so is the Firehose
 table. A channel's table is created by the channel on its first delivery. It is a service-managed streaming table: its columns follow the Glue
@@ -68,8 +71,6 @@ No modules.
 | [aws_cloudwatch_metric_alarm.delivery](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/cloudwatch_metric_alarm) | resource |
 | [aws_glue_registry.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/glue_registry) | resource |
 | [aws_glue_schema.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/glue_schema) | resource |
-| [aws_iam_role.channel](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
-| [aws_iam_role.firehose](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role.transform](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role) | resource |
 | [aws_iam_role_policy.channel](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
 | [aws_iam_role_policy.firehose](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/iam_role_policy) | resource |
@@ -77,8 +78,6 @@ No modules.
 | [aws_kinesis_firehose_delivery_stream.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/kinesis_firehose_delivery_stream) | resource |
 | [aws_kinesis_resource_policy.stream](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/kinesis_resource_policy) | resource |
 | [aws_kinesis_stream.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/kinesis_stream) | resource |
-| [aws_lakeformation_permissions.firehose_database](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/lakeformation_permissions) | resource |
-| [aws_lakeformation_permissions.firehose_table](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/lakeformation_permissions) | resource |
 | [aws_lambda_function.transform](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/lambda_function) | resource |
 | [aws_s3_bucket.dlq](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket) | resource |
 | [aws_s3_bucket_lifecycle_configuration.dlq](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket_lifecycle_configuration) | resource |
@@ -100,12 +99,13 @@ No modules.
 | <a name="input_pipeline"></a> [pipeline](#input\_pipeline) | Name of the change producer (dms or debezium), used in resource names | `string` | n/a | yes |
 | <a name="input_table_bucket_arn"></a> [table\_bucket\_arn](#input\_table\_bucket\_arn) | ARN of the S3 table bucket the raw table is written to | `string` | n/a | yes |
 | <a name="input_table_name"></a> [table\_name](#input\_table\_name) | Name of the raw streaming table. The channel creates it on first delivery. | `string` | n/a | yes |
+| <a name="input_table_writer_role_arn"></a> [table\_writer\_role\_arn](#input\_table\_writer\_role\_arn) | ARN of the IAM role that writes the raw table: the Kinesis channel's service execution role (channel)<br/>or the Data Firehose role (firehose). It is created outside this module, together with its trust policy<br/>(kinesis.amazonaws.com for channel, firehose.amazonaws.com for firehose) and any Lake Formation grants<br/>on the table. The module attaches an inline policy named <name\_prefix>-cdc-<pipeline>-delivery with the<br/>access delivery needs: stream read, table write, the dead-letter bucket, logs and the KMS key. | `string` | n/a | yes |
 | <a name="input_alarms"></a> [alarms](#input\_alarms) | Delivery alarms: enabled, the SNS topic to notify, and the freshness threshold in seconds | <pre>object({<br/>    enabled                     = optional(bool, false)<br/>    sns_topic_arn               = optional(string, "")<br/>    freshness_threshold_seconds = optional(number, 900)<br/>  })</pre> | `{}` | no |
 | <a name="input_data_freshness_seconds"></a> [data\_freshness\_seconds](#input\_data\_freshness\_seconds) | How long the channel buffers records before committing them to the table, 300 to 900 | `number` | `300` | no |
 | <a name="input_data_tags"></a> [data\_tags](#input\_data\_tags) | Additional tags for resources that hold change data (stream, DLQ bucket) | `map(string)` | `{}` | no |
 | <a name="input_delivery_method"></a> [delivery\_method](#input\_delivery\_method) | How records reach the table: channel (Kinesis channel to a streaming table) or firehose (Lambda transform and Data Firehose) | `string` | `"channel"` | no |
 | <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to prevent the module from creating any resources | `bool` | `true` | no |
-| <a name="input_firehose"></a> [firehose](#input\_firehose) | firehose only:<br/>- table\_metadata\_json: S3 Tables CreateTable metadata ({"iceberg": {"schemaV2": ..., "partitionSpec": ...}}).<br/>  The module creates the table with it; Firehose writes rows whose JSON keys match its columns.<br/>- transform\_source\_path: Python file with handler(event, context), the Firehose record transform that<br/>  turns each stream record into one such row.<br/>- catalog\_access: how the account's S3 Tables catalog integration controls access. lake\_formation (the<br/>  default) grants the Firehose role on the table, which needs a deployer allowed to grant Lake Formation<br/>  permissions; iam relies on the role's IAM policy alone. | <pre>object({<br/>    table_metadata_json   = string<br/>    transform_source_path = string<br/>    catalog_access        = optional(string, "lake_formation")<br/>  })</pre> | `null` | no |
+| <a name="input_firehose"></a> [firehose](#input\_firehose) | firehose only:<br/>- table\_metadata\_json: S3 Tables CreateTable metadata ({"iceberg": {"schemaV2": ..., "partitionSpec": ...}}).<br/>  The module creates the table with it; Firehose writes rows whose JSON keys match its columns.<br/>- transform\_source\_path: Python file with handler(event, context), the Firehose record transform that<br/>  turns each stream record into one such row. | <pre>object({<br/>    table_metadata_json   = string<br/>    transform_source_path = string<br/>  })</pre> | `null` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | Retention of the channel's CloudWatch log group | `number` | `30` | no |
 | <a name="input_partition_source_column"></a> [partition\_source\_column](#input\_partition\_source\_column) | channel only: top-level date-time column the table is partitioned on by hour (TIME\_HOUR). The channel rejects nested fields. | `string` | `null` | no |
 | <a name="input_remove_table_on_destroy"></a> [remove\_table\_on\_destroy](#input\_remove\_table\_on\_destroy) | Delete the raw table (and the namespace, if it is then empty) when this module is destroyed | `bool` | `false` | no |

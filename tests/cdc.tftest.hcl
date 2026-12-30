@@ -223,8 +223,9 @@ run "clients_use_given_client_subnets" {
   variables {
     network_config = { client_subnet_ids = ["subnet-x", "subnet-y"] }
     cdc_config = {
-      mode             = "dms"
-      table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+      mode                  = "dms"
+      table_bucket_arn      = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+      table_writer_role_arn = "arn:aws:iam::123456789012:role/test-writer"
     }
   }
 
@@ -271,8 +272,9 @@ run "dms_wiring" {
 
   variables {
     cdc_config = {
-      mode             = "dms"
-      table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+      mode                  = "dms"
+      table_bucket_arn      = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+      table_writer_role_arn = "arn:aws:iam::123456789012:role/test-writer"
     }
   }
 
@@ -303,9 +305,10 @@ run "debezium_wiring" {
 
   variables {
     cdc_config = {
-      mode             = "debezium"
-      table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
-      namespace        = "lake_raw"
+      mode                  = "debezium"
+      table_bucket_arn      = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+      table_writer_role_arn = "arn:aws:iam::123456789012:role/test-writer"
+      namespace             = "lake_raw"
     }
   }
 
@@ -355,10 +358,42 @@ run "external_rejects_bucket" {
   expect_failures = [var.cdc_config]
 }
 
+run "pipeline_needs_writer_role" {
+  command = plan
+  variables {
+    cdc_config = { mode = "debezium", table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake" }
+  }
+  expect_failures = [var.cdc_config]
+}
+
+run "external_rejects_writer_role" {
+  command = plan
+  variables {
+    cdc_config = { mode = "external", table_writer_role_arn = "arn:aws:iam::123456789012:role/test-writer" }
+  }
+  expect_failures = [var.cdc_config]
+}
+
+run "writer_role_must_be_a_role_arn" {
+  command = plan
+  variables {
+    cdc_config = {
+      mode                  = "dms"
+      table_bucket_arn      = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+      table_writer_role_arn = "arn:aws:iam::123456789012:user/test-writer"
+    }
+  }
+  expect_failures = [var.cdc_config]
+}
+
 run "bucket_in_other_region" {
   command = plan
   variables {
-    cdc_config = { mode = "dms", table_bucket_arn = "arn:aws:s3tables:eu-west-1:123456789012:bucket/test-lake" }
+    cdc_config = {
+      mode                  = "dms"
+      table_bucket_arn      = "arn:aws:s3tables:eu-west-1:123456789012:bucket/test-lake"
+      table_writer_role_arn = "arn:aws:iam::123456789012:role/test-writer"
+    }
   }
   expect_failures = [aws_rds_cluster_parameter_group.main]
 }
@@ -383,9 +418,10 @@ run "external_sources_only_for_external" {
   command = plan
   variables {
     cdc_config = {
-      mode             = "dms"
-      table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
-      external_sources = { cidr_blocks = ["10.1.0.0/24"] }
+      mode                  = "dms"
+      table_bucket_arn      = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+      table_writer_role_arn = "arn:aws:iam::123456789012:role/test-writer"
+      external_sources      = { cidr_blocks = ["10.1.0.0/24"] }
     }
   }
   expect_failures = [var.cdc_config]
@@ -424,9 +460,10 @@ run "cache_rule_off_needs_prefix" {
   command = plan
   variables {
     cdc_config = {
-      mode             = "debezium"
-      table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
-      debezium         = { create_pull_through_cache_rule = false }
+      mode                  = "debezium"
+      table_bucket_arn      = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+      table_writer_role_arn = "arn:aws:iam::123456789012:role/test-writer"
+      debezium              = { create_pull_through_cache_rule = false }
     }
   }
   expect_failures = [var.cdc_config]
@@ -436,9 +473,10 @@ run "invalid_fargate_size" {
   command = plan
   variables {
     cdc_config = {
-      mode             = "debezium"
-      table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
-      debezium         = { cpu = 512, memory = 512 }
+      mode                  = "debezium"
+      table_bucket_arn      = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+      table_writer_role_arn = "arn:aws:iam::123456789012:role/test-writer"
+      debezium              = { cpu = 512, memory = 512 }
     }
   }
   expect_failures = [var.cdc_config]
@@ -557,9 +595,10 @@ run "fargate_4_vcpu_accepts_every_gib" {
   command = plan
   variables {
     cdc_config = {
-      mode             = "debezium"
-      table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
-      debezium         = { cpu = 4096, memory = 9216 }
+      mode                  = "debezium"
+      table_bucket_arn      = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+      table_writer_role_arn = "arn:aws:iam::123456789012:role/test-writer"
+      debezium              = { cpu = 4096, memory = 9216 }
     }
   }
   assert {
@@ -579,7 +618,11 @@ run "none_leaves_key_policy_unchanged" {
 run "pipeline_adds_cdc_logs_to_key_policy" {
   command = plan
   variables {
-    cdc_config = { mode = "dms", table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake" }
+    cdc_config = {
+      mode                  = "dms"
+      table_bucket_arn      = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+      table_writer_role_arn = "arn:aws:iam::123456789012:role/test-writer"
+    }
   }
   assert {
     condition     = contains(local.kms_log_group_arns, "arn:aws:logs:us-east-1:123456789012:log-group:/aws/cdc/test/*")

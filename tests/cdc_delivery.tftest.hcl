@@ -8,13 +8,14 @@ provider "awscc" {
 }
 
 variables {
-  name_prefix      = "test"
-  pipeline         = "dms"
-  kms_key_arn      = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
-  table_bucket_arn = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
-  namespace        = "test"
-  table_name       = "cdc_raw_dms"
-  delivery_method  = "firehose"
+  name_prefix           = "test"
+  pipeline              = "dms"
+  kms_key_arn           = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+  table_bucket_arn      = "arn:aws:s3tables:us-east-1:123456789012:bucket/test-lake"
+  table_writer_role_arn = "arn:aws:iam::123456789012:role/lake/test-writer"
+  namespace             = "test"
+  table_name            = "cdc_raw_dms"
+  delivery_method       = "firehose"
   firehose = {
     table_metadata_json   = file("./modules/cdc-dms/schemas/dms-raw-table.json")
     transform_source_path = "./modules/cdc-dms/functions/dms_transform.py"
@@ -28,8 +29,8 @@ run "firehose_delivery" {
   }
 
   assert {
-    condition     = length(awscc_kinesis_channel.this) == 0 && length(aws_glue_schema.this) == 0 && length(aws_iam_role.channel) == 0
-    error_message = "The firehose method creates no channel, schema or channel role"
+    condition     = length(awscc_kinesis_channel.this) == 0 && length(aws_glue_schema.this) == 0 && length(aws_iam_role_policy.channel) == 0
+    error_message = "The firehose method creates no channel, schema or channel policy"
   }
 
   assert {
@@ -58,8 +59,17 @@ run "firehose_delivery" {
   }
 
   assert {
-    condition     = length(aws_lakeformation_permissions.firehose_table) == 1 && aws_lakeformation_permissions.firehose_table[0].table[0].name == "cdc_raw_dms" && toset(aws_lakeformation_permissions.firehose_table[0].permissions) == toset(["ALL"]) && endswith(aws_lakeformation_permissions.firehose_table[0].table[0].catalog_id, ":s3tablescatalog/test-lake")
-    error_message = "Lake Formation access is the default, granted on the raw table"
+    condition = (
+      aws_kinesis_firehose_delivery_stream.this[0].kinesis_source_configuration[0].role_arn == var.table_writer_role_arn &&
+      aws_kinesis_firehose_delivery_stream.this[0].iceberg_configuration[0].role_arn == var.table_writer_role_arn &&
+      aws_kinesis_firehose_delivery_stream.this[0].iceberg_configuration[0].s3_configuration[0].role_arn == var.table_writer_role_arn
+    )
+    error_message = "Firehose uses the supplied table writer role"
+  }
+
+  assert {
+    condition     = aws_iam_role_policy.firehose[0].role == "test-writer" && aws_iam_role_policy.firehose[0].name == "test-cdc-dms-delivery"
+    error_message = "The delivery policy is attached to the supplied role, named per cluster and pipeline"
   }
 
   assert {
@@ -89,24 +99,17 @@ run "firehose_alarms" {
   }
 }
 
-run "iam_catalog_access" {
+run "writer_role_must_be_a_role_arn" {
   command = plan
   module {
     source = "./modules/cdc-kinesis-delivery"
   }
 
   variables {
-    firehose = {
-      table_metadata_json   = file("./modules/cdc-dms/schemas/dms-raw-table.json")
-      transform_source_path = "./modules/cdc-dms/functions/dms_transform.py"
-      catalog_access        = "iam"
-    }
+    table_writer_role_arn = "arn:aws:iam::123456789012:user/test-writer"
   }
 
-  assert {
-    condition     = length(aws_lakeformation_permissions.firehose_table) == 0 && length(aws_lakeformation_permissions.firehose_database) == 0
-    error_message = "IAM catalog access grants nothing in Lake Formation"
-  }
+  expect_failures = [var.table_writer_role_arn]
 }
 
 run "channel_needs_top_level_partition" {

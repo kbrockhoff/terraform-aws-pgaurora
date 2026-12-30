@@ -32,9 +32,10 @@ module "cdc_debezium" {
   # The pipeline's security group is created, but no rule is added to the placeholder cluster group
   cluster_ingress = false
 
-  kms_key_arn      = "arn:aws:kms:${local.arn_suffix}:key/11111111-2222-3333-4444-555555555555"
-  table_bucket_arn = "arn:aws:s3tables:${local.arn_suffix}:bucket/${var.name_prefix}-lake"
-  tables           = { schemas = ["public"] }
+  kms_key_arn           = "arn:aws:kms:${local.arn_suffix}:key/11111111-2222-3333-4444-555555555555"
+  table_bucket_arn      = "arn:aws:s3tables:${local.arn_suffix}:bucket/${var.name_prefix}-lake"
+  table_writer_role_arn = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${var.name_prefix}-lake-writer"
+  tables                = { schemas = ["public"] }
 
   # A year of logs, so the repository-wide Checkov scan holds the fixture to the same bar as examples
   log_retention_days = 365

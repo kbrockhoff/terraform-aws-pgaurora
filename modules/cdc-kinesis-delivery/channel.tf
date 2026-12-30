@@ -93,7 +93,7 @@ resource "awscc_kinesis_channel" "this" {
   count = local.use_channel ? 1 : 0
 
   channel_name               = local.channel_name
-  service_execution_role_arn = aws_iam_role.channel[0].arn
+  service_execution_role_arn = local.writer_role_arn
 
   stream_configuration_list = [{
     stream_arn = aws_kinesis_stream.this[0].arn

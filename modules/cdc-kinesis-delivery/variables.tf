@@ -53,6 +53,22 @@ variable "table_bucket_arn" {
   }
 }
 
+variable "table_writer_role_arn" {
+  description = <<-EOT
+    ARN of the IAM role that writes the raw table: the Kinesis channel's service execution role (channel)
+    or the Data Firehose role (firehose). It is created outside this module, together with its trust policy
+    (kinesis.amazonaws.com for channel, firehose.amazonaws.com for firehose) and any Lake Formation grants
+    on the table. The module attaches an inline policy named <name_prefix>-cdc-<pipeline>-delivery with the
+    access delivery needs: stream read, table write, the dead-letter bucket, logs and the KMS key.
+  EOT
+  type        = string
+
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\\w+=,.@/-]+$", var.table_writer_role_arn))
+    error_message = "table_writer_role_arn must be an IAM role ARN (arn:aws:iam::<account>:role/<name>)."
+  }
+}
+
 variable "namespace" {
   description = "Namespace in the table bucket. Created if it does not exist and left in place on destroy unless remove_table_on_destroy is true and it is empty."
   type        = string
@@ -113,25 +129,16 @@ variable "firehose" {
       The module creates the table with it; Firehose writes rows whose JSON keys match its columns.
     - transform_source_path: Python file with handler(event, context), the Firehose record transform that
       turns each stream record into one such row.
-    - catalog_access: how the account's S3 Tables catalog integration controls access. lake_formation (the
-      default) grants the Firehose role on the table, which needs a deployer allowed to grant Lake Formation
-      permissions; iam relies on the role's IAM policy alone.
   EOT
   type = object({
     table_metadata_json   = string
     transform_source_path = string
-    catalog_access        = optional(string, "lake_formation")
   })
   default = null
 
   validation {
     condition     = var.delivery_method != "firehose" || var.firehose != null
     error_message = "firehose is required for the firehose delivery method."
-  }
-
-  validation {
-    condition     = var.firehose == null || contains(["lake_formation", "iam"], try(var.firehose.catalog_access, ""))
-    error_message = "firehose.catalog_access must be lake_formation or iam."
   }
 
   validation {

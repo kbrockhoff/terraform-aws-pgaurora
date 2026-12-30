@@ -113,6 +113,16 @@ variable "table_bucket_arn" {
   type        = string
 }
 
+variable "table_writer_role_arn" {
+  description = <<-EOT
+    ARN of the externally managed IAM role the Kinesis channel uses to write the raw table. Its trust policy
+    must allow kinesis.amazonaws.com; Lake Formation grants on the table, when Lake Formation governs the
+    account's S3 Tables integration, are managed outside this module. The module attaches the delivery
+    policy (stream read, table write, schema read, dead-letter bucket, logs, KMS) to it.
+  EOT
+  type        = string
+}
+
 variable "tables" {
   description = "Tables to capture, matching the root module's publication, so the initial snapshot reads only these: whole schemas, schema.table entries, or all = true for every table in the database"
   type = object({

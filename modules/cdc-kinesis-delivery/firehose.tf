@@ -7,7 +7,6 @@
 locals {
   partition         = data.aws_partition.current.partition
   table_bucket_name = element(split("/", var.table_bucket_arn), 1)
-  catalog_id        = "${local.account_id}:s3tablescatalog/${local.table_bucket_name}"
   catalog_arn       = "arn:${local.partition}:glue:${local.region}:${local.account_id}:catalog/s3tablescatalog/${local.table_bucket_name}"
   transform_name    = "${local.base_name}-transform"
   transform_logs    = "/aws/cdc/${var.name_prefix}/${var.pipeline}/transform"
@@ -129,36 +128,8 @@ resource "aws_cloudwatch_log_stream" "firehose" {
   log_group_name = aws_cloudwatch_log_group.channel[0].name
 }
 
-data "aws_iam_policy_document" "firehose_assume" {
-  count = local.use_firehose ? 1 : 0
-
-  statement {
-    effect  = "Allow"
-    actions = ["sts:AssumeRole"]
-    principals {
-      type        = "Service"
-      identifiers = ["firehose.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [local.account_id]
-    }
-  }
-}
-
-resource "aws_iam_role" "firehose" {
-  count = local.use_firehose ? 1 : 0
-
-  name               = "${local.base_name}-firehose"
-  description        = "Data Firehose delivering ${local.stream_name} to S3 Tables"
-  assume_role_policy = data.aws_iam_policy_document.firehose_assume[0].json
-
-  tags = merge(var.tags, {
-    Name = "${local.base_name}-firehose"
-  })
-}
-
+# The Firehose role (table_writer_role_arn), its trust policy and any Lake Formation grants on the table
+# are managed outside this module; the module attaches the delivery policy below to it.
 # https://docs.aws.amazon.com/firehose/latest/dev/controlling-access.html (Apache Iceberg Tables, S3 Tables)
 data "aws_iam_policy_document" "firehose" {
   #checkov:skip=CKV_AWS_356:lakeformation:GetDataAccess has no resource-level support
@@ -205,7 +176,8 @@ data "aws_iam_policy_document" "firehose" {
     ]
   }
 
-  # Lake Formation vends table credentials in lake_formation mode; IAM mode uses the s3tables actions
+  # When Lake Formation governs the catalog it vends the table credentials (the grants are managed outside
+  # this module); otherwise the s3tables actions below apply
   statement {
     sid       = "LakeFormationDataAccess"
     effect    = "Allow"
@@ -260,41 +232,9 @@ data "aws_iam_policy_document" "firehose" {
 resource "aws_iam_role_policy" "firehose" {
   count = local.use_firehose ? 1 : 0
 
-  name   = "delivery"
-  role   = aws_iam_role.firehose[0].id
+  name   = local.writer_policy_name
+  role   = local.writer_role_name
   policy = data.aws_iam_policy_document.firehose[0].json
-}
-
-resource "aws_lakeformation_permissions" "firehose_database" {
-  count = local.use_firehose && try(var.firehose.catalog_access, "") == "lake_formation" ? 1 : 0
-
-  principal   = aws_iam_role.firehose[0].arn
-  permissions = ["DESCRIBE"]
-
-  database {
-    catalog_id = local.catalog_id
-    name       = var.namespace
-  }
-
-  depends_on = [terraform_data.table]
-}
-
-resource "aws_lakeformation_permissions" "firehose_table" {
-  count = local.use_firehose && try(var.firehose.catalog_access, "") == "lake_formation" ? 1 : 0
-
-  principal = aws_iam_role.firehose[0].arn
-  # Lake Formation vends write credentials for a federated S3 Tables table only to a principal with ALL
-  # on it ("Caller is required to have ALL permissions on the table"); with less, Firehose retries
-  # GetDataAccess silently and never delivers
-  permissions = ["ALL"]
-
-  table {
-    catalog_id    = local.catalog_id
-    database_name = var.namespace
-    name          = var.table_name
-  }
-
-  depends_on = [terraform_data.table]
 }
 
 resource "aws_kinesis_firehose_delivery_stream" "this" {
@@ -307,11 +247,11 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
 
   kinesis_source_configuration {
     kinesis_stream_arn = aws_kinesis_stream.this[0].arn
-    role_arn           = aws_iam_role.firehose[0].arn
+    role_arn           = local.writer_role_arn
   }
 
   iceberg_configuration {
-    role_arn           = aws_iam_role.firehose[0].arn
+    role_arn           = local.writer_role_arn
     catalog_arn        = local.catalog_arn
     buffering_interval = var.data_freshness_seconds
     buffering_size     = 128
@@ -338,7 +278,7 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
     }
 
     s3_configuration {
-      role_arn            = aws_iam_role.firehose[0].arn
+      role_arn            = local.writer_role_arn
       bucket_arn          = aws_s3_bucket.dlq[0].arn
       error_output_prefix = "errors/"
       kms_key_arn         = var.kms_key_arn
@@ -357,8 +297,6 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
 
   depends_on = [
     aws_iam_role_policy.firehose,
-    aws_lakeformation_permissions.firehose_database,
-    aws_lakeformation_permissions.firehose_table,
     terraform_data.table,
   ]
 }

@@ -107,9 +107,10 @@ module "cdc_dms" {
   # The root owns the cluster ingress rule (aws_vpc_security_group_ingress_rule.cdc_from_pipeline)
   cluster_ingress = false
 
-  table_bucket_arn = var.cdc_config.table_bucket_arn
-  tables           = local.cdc_tables
-  delivery         = merge(local.cdc_delivery, { catalog_access = var.cdc_config.dms.catalog_access })
+  table_bucket_arn      = var.cdc_config.table_bucket_arn
+  table_writer_role_arn = var.cdc_config.table_writer_role_arn
+  tables                = local.cdc_tables
+  delivery              = local.cdc_delivery
 
   replication = {
     instance_class           = local.cdc_dms_instance_class
@@ -144,8 +145,9 @@ module "cdc_debezium" {
   kms_key_arn      = local.kms_key_id
   cluster_ingress  = false
 
-  table_bucket_arn = var.cdc_config.table_bucket_arn
-  delivery         = local.cdc_delivery
+  table_bucket_arn      = var.cdc_config.table_bucket_arn
+  table_writer_role_arn = var.cdc_config.table_writer_role_arn
+  delivery              = local.cdc_delivery
 
   engine = {
     image_tag        = var.cdc_config.debezium.image_tag

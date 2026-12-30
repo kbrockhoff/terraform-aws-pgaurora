@@ -13,15 +13,15 @@ module "delivery" {
   tags        = var.tags
   data_tags   = var.data_tags
 
-  kms_key_arn      = var.kms_key_arn
-  table_bucket_arn = var.table_bucket_arn
-  namespace        = local.namespace
-  table_name       = var.delivery.table_name
-  delivery_method  = "firehose"
+  kms_key_arn           = var.kms_key_arn
+  table_bucket_arn      = var.table_bucket_arn
+  table_writer_role_arn = var.table_writer_role_arn
+  namespace             = local.namespace
+  table_name            = var.delivery.table_name
+  delivery_method       = "firehose"
   firehose = {
     table_metadata_json   = file("${path.module}/schemas/dms-raw-table.json")
     transform_source_path = "${path.module}/functions/dms_transform.py"
-    catalog_access        = var.delivery.catalog_access
   }
   data_freshness_seconds    = var.delivery.data_freshness_seconds
   stream_retention_hours    = local.stream_retention_hours
