@@ -31,8 +31,11 @@ RUN curl -fsSL -o /tmp/rds-global-bundle.pem https://truststore.pki.rds.amazonaw
 FROM ${ALPINE_IMAGE}
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 # bash: the flyway launcher is a bash script. Packages unpinned as above.
-# hadolint ignore=DL3018
-RUN apk add --no-cache \
+# apk upgrade applies security fixes released after the base digest was published (busybox, ssl_client),
+# so the Trivy scan does not wait on a new Alpine point release.
+# hadolint ignore=DL3017,DL3018
+RUN apk upgrade --no-cache \
+ && apk add --no-cache \
       postgresql17-client \
       openjdk21-jre-headless \
       aws-cli \
